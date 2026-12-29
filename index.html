@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="black">
+<html lang="en" data-theme="white">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -27,37 +27,53 @@
       </div>
     </header>
 
-    <!-- Main Views -->
+    <!-- Main Pages -->
     <main class="views">
-      <!-- CHATS -->
+      <!-- CHATS PAGE -->
       <section class="view active" id="view-chats">
-        <h2 class="section-title">Chats</h2>
+        <div class="page-head">
+          <h2>Chats</h2>
+          <span class="page-tag">1-on-1 DMs</span>
+        </div>
         <div class="list" id="dmList"></div>
       </section>
 
-      <!-- GROUPS -->
+      <!-- GROUPS PAGE -->
       <section class="view" id="view-groups">
-        <div class="section-header">
-          <h2 class="section-title">Groups</h2>
-          <button class="pill-btn" id="newGroupBtn">+ New</button>
+        <div class="page-head">
+          <div>
+            <h2>Groups</h2>
+            <p class="page-sub">Shared rooms & squad threads</p>
+          </div>
+          <button class="pill-btn" id="newGroupBtn">+ New Group</button>
         </div>
         <div class="list" id="groupList"></div>
       </section>
 
-      <!-- CALLS -->
+      <!-- CALLS PAGE -->
       <section class="view" id="view-calls">
-        <h2 class="section-title">Calls</h2>
+        <div class="page-head">
+          <div>
+            <h2>Calls</h2>
+            <p class="page-sub">Voice & video history</p>
+          </div>
+        </div>
         <div class="list" id="callList"></div>
       </section>
 
-      <!-- GAMES -->
+      <!-- GAMES PAGE -->
       <section class="view" id="view-games">
-        <h2 class="section-title">Games</h2>
+        <div class="page-head">
+          <div>
+            <h2>Games</h2>
+            <p class="page-sub">Mini-games & match invites</p>
+          </div>
+        </div>
         <div class="game-grid" id="gameGrid"></div>
       </section>
     </main>
 
-    <!-- Floating Liquid Glass Dock -->
+    <!-- Floating Neutral Liquid Glass Dock -->
     <nav class="liquid-dock" aria-label="Primary Navigation">
       <button class="dock-item active" data-tab="chats">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -96,6 +112,63 @@
     </nav>
   </div>
 
+  <!-- Full-Screen Profile Page -->
+  <section class="fullpage" id="profilePage" aria-label="Profile">
+    <div class="fullpage-header">
+      <button class="icon-btn" id="closeProfileBtn" aria-label="Back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+      </button>
+      <h2>Profile</h2>
+      <div class="spacer"></div>
+    </div>
+
+    <div class="fullpage-body">
+      <div class="profile-avatar-wrap">
+        <img id="profileAvatarPreview" src="" alt="Profile picture" class="profile-avatar" />
+        <div id="profileAvatarFallback" class="profile-avatar-fallback">M</div>
+        <label for="avatarUpload" class="pill-btn">Change Photo</label>
+        <input type="file" id="avatarUpload" accept="image/*" hidden />
+      </div>
+
+      <!-- Locked Name + Change Name Button -->
+      <div class="field-group">
+        <label>Name</label>
+        <div class="name-display-row" id="nameDisplayRow">
+          <span class="name-value" id="profileNameText">Mustapha</span>
+          <button class="pill-btn" id="startNameEditBtn" type="button">Change name</button>
+        </div>
+        <div class="inline-field hidden" id="nameEditRow">
+          <input type="text" id="displayNameInput" placeholder="Enter new name" />
+          <button class="primary-btn" id="saveNameBtn" type="button">Save</button>
+          <button class="pill-btn" id="cancelNameEditBtn" type="button">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Permanent Chat Code -->
+      <div class="field-group">
+        <label>Your Chat Code</label>
+        <div class="code-box">
+          <button class="copy-btn" id="copyCodeBtn" type="button">Copy</button>
+          <span id="permanentCode" class="code-text">RTR-7392</span>
+        </div>
+        <small class="hint">Permanent code — share this so people can add you.</small>
+      </div>
+
+      <!-- Theme Switcher (does NOT tint the glass dock) -->
+      <div class="field-group">
+        <label>Theme</label>
+        <div class="theme-grid">
+          <button class="theme-chip active" data-set-theme="black" type="button">Black</button>
+          <button class="theme-chip" data-set-theme="white" type="button">White</button>
+          <button class="theme-chip" data-set-theme="pink" type="button">Pink</button>
+          <button class="theme-chip" data-set-theme="blue" type="button">Blue</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- Search by Chat Code Modal -->
   <div class="modal-backdrop" id="searchModal">
     <div class="modal-card">
@@ -106,61 +179,13 @@
       <p class="modal-sub">Enter a user's permanent chat code to start a DM.</p>
       <div class="code-search-row">
         <input type="text" id="chatCodeInput" placeholder="e.g. RTR-4821" />
-        <button class="primary-btn" id="lookupCodeBtn">Search</button>
+        <button class="primary-btn" id="lookupCodeBtn" type="button">Search</button>
       </div>
       <div class="search-result" id="searchResult"></div>
     </div>
   </div>
 
-  <!-- Profile Modal -->
-  <div class="modal-backdrop" id="profileModal">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>Profile</h3>
-        <button class="close-btn" data-close="profileModal">&times;</button>
-      </div>
-
-      <!-- Avatar Picker -->
-      <div class="profile-avatar-wrap">
-        <img id="profileAvatarPreview" src="" alt="Profile picture" class="profile-avatar" />
-        <div id="profileAvatarFallback" class="profile-avatar-fallback">M</div>
-        <label for="avatarUpload" class="pill-btn">Change Photo</label>
-        <input type="file" id="avatarUpload" accept="image/*" hidden />
-      </div>
-
-      <!-- Editable Name -->
-      <div class="field-group">
-        <label for="displayNameInput">Name</label>
-        <div class="inline-field">
-          <input type="text" id="displayNameInput" placeholder="Your name" />
-          <button class="primary-btn" id="saveNameBtn">Save</button>
-        </div>
-      </div>
-
-      <!-- Permanent Chat Code -->
-      <div class="field-group">
-        <label>Your Chat Code</label>
-        <div class="code-box">
-          <button class="copy-btn" id="copyCodeBtn">Copy</button>
-          <span id="permanentCode" class="code-text">RTR-7392</span>
-        </div>
-        <small class="hint">Permanent code — share this so people can add you.</small>
-      </div>
-
-      <!-- Theme Switcher -->
-      <div class="field-group">
-        <label>Theme</label>
-        <div class="theme-grid">
-          <button class="theme-chip active" data-set-theme="black">Black</button>
-          <button class="theme-chip" data-set-theme="white">White</button>
-          <button class="theme-chip" data-set-theme="pink">Pink</button>
-          <button class="theme-chip" data-set-theme="blue">Blue</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Thread View (Full-screen overlay when a chat/group is opened) -->
+  <!-- Thread View -->
   <div class="thread-overlay" id="threadOverlay">
     <div class="thread-header">
       <button class="icon-btn" id="closeThreadBtn" aria-label="Back">
