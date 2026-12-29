@@ -1,11 +1,11 @@
-// Permanent user profile state (saved locally for prototype)
 const state = {
   profile: {
     name: localStorage.getItem("retro_name") || "Mustapha",
     code: localStorage.getItem("retro_code") || "RTR-7392",
     avatar: localStorage.getItem("retro_avatar") || "",
-    theme: localStorage.getItem("retro_theme") || "black",
+    theme: localStorage.getItem("retro_theme") || "white",
   },
+  // Placeholder sample items for UI layout testing
   dms: [
     { id: "dm1", name: "Shakur", last: "Drop the code later", time: "2m", online: true },
     { id: "dm2", name: "Susan", last: "That glass dock looks clean", time: "18m", online: true },
@@ -25,7 +25,6 @@ const state = {
     { title: "Trivia", desc: "5-round sprint" },
     { title: "Rock Paper Scissors", desc: "Best of 3" },
   ],
-  // Sample directory strictly for Chat Code lookup
   codeDirectory: {
     "RTR-4821": { name: "Mercy", online: true },
     "RTR-9053": { name: "Daniel", online: false },
@@ -38,12 +37,10 @@ const state = {
   activeThreadId: null,
 };
 
-// Keep permanent code fixed once created
 if (!localStorage.getItem("retro_code")) {
   localStorage.setItem("retro_code", state.profile.code);
 }
 
-// Helpers
 const $ = (id) => document.getElementById(id);
 
 function showToast(text) {
@@ -62,7 +59,17 @@ function applyTheme(theme) {
   });
 }
 
+function setNameEditMode(editing) {
+  $("nameDisplayRow").classList.toggle("hidden", editing);
+  $("nameEditRow").classList.toggle("hidden", !editing);
+  if (editing) {
+    $("displayNameInput").value = state.profile.name;
+    $("displayNameInput").focus();
+  }
+}
+
 function renderProfile() {
+  $("profileNameText").textContent = state.profile.name;
   $("displayNameInput").value = state.profile.name;
   $("permanentCode").textContent = state.profile.code;
   const img = $("profileAvatarPreview");
@@ -78,7 +85,6 @@ function renderProfile() {
   }
 }
 
-// Render lists
 function renderLists() {
   $("dmList").innerHTML = state.dms
     .map(
@@ -139,7 +145,6 @@ function renderLists() {
   });
 }
 
-// Thread view
 function openThread(id, name, status) {
   state.activeThreadId = id;
   $("threadName").textContent = name;
@@ -173,7 +178,7 @@ $("messageForm").addEventListener("submit", (e) => {
   renderMessages();
 });
 
-// Dock navigation
+// Dock navigation across dedicated pages
 document.querySelectorAll(".dock-item").forEach((btn) => {
   btn.addEventListener("click", () => {
     const tab = btn.dataset.tab;
@@ -184,12 +189,20 @@ document.querySelectorAll(".dock-item").forEach((btn) => {
   });
 });
 
-// Modals
-$("openSearchBtn").addEventListener("click", () => $("searchModal").classList.add("open"));
+// Full-screen Profile page
 $("openProfileBtn").addEventListener("click", () => {
+  setNameEditMode(false);
   renderProfile();
-  $("profileModal").classList.add("open");
+  $("profilePage").classList.add("open");
 });
+
+$("closeProfileBtn").addEventListener("click", () => {
+  setNameEditMode(false);
+  $("profilePage").classList.remove("open");
+});
+
+// Search modal
+$("openSearchBtn").addEventListener("click", () => $("searchModal").classList.add("open"));
 
 document.querySelectorAll("[data-close]").forEach((btn) => {
   btn.addEventListener("click", () => $(btn.dataset.close).classList.remove("open"));
@@ -201,7 +214,6 @@ document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
   });
 });
 
-// Chat Code Lookup
 $("lookupCodeBtn").addEventListener("click", () => {
   const code = $("chatCodeInput").value.trim().toUpperCase();
   const result = $("searchResult");
@@ -225,22 +237,24 @@ $("lookupCodeBtn").addEventListener("click", () => {
   });
 });
 
-// Profile editing
+// Guarded name editing
+$("startNameEditBtn").addEventListener("click", () => setNameEditMode(true));
+$("cancelNameEditBtn").addEventListener("click", () => setNameEditMode(false));
+
 $("saveNameBtn").addEventListener("click", () => {
   const newName = $("displayNameInput").value.trim();
   if (!newName) return;
   state.profile.name = newName;
   localStorage.setItem("retro_name", newName);
   renderProfile();
+  setNameEditMode(false);
   showToast("Name updated");
 });
 
 $("copyCodeBtn").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(state.profile.code);
-  } catch {
-    // Fallback ignored for local preview
-  }
+  } catch {}
   showToast("Chat code copied");
 });
 
@@ -261,7 +275,6 @@ document.querySelectorAll(".theme-chip").forEach((chip) => {
   chip.addEventListener("click", () => applyTheme(chip.dataset.setTheme));
 });
 
-// Init
 applyTheme(state.profile.theme);
 renderProfile();
 renderLists();
