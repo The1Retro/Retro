@@ -140,12 +140,16 @@ function getRedirectUrl() {
 }
 
 async function registerPushSubscription() {
-  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-  if (
-    Notification.permission !== "granted" ||
-    !VAPID_PUBLIC_KEY ||
-    VAPID_PUBLIC_KEY.includes("PASTE_")
-  ) {
+  if (!("serviceWorker" in navigator)) {
+    showToast("Push: no serviceWorker support");
+    return;
+  }
+  if (!("PushManager" in window)) {
+    showToast("Push: no PushManager support");
+    return;
+  }
+  if (Notification.permission !== "granted") {
+    showToast(`Push: permission is ${Notification.permission}`);
     return;
   }
 
@@ -159,7 +163,10 @@ async function registerPushSubscription() {
       });
     }
     const json = sub.toJSON();
-    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+      showToast("Push: missing subscription keys");
+      return;
+    }
 
     const { error } = await supabase.from("push_subscriptions").upsert(
       {
@@ -171,11 +178,13 @@ async function registerPushSubscription() {
       { onConflict: "endpoint" }
     );
     if (error) {
-      console.error("Push DB save error:", error.message);
-      showToast(`Push error: ${error.message}`);
+      showToast(`Push DB error: ${error.message}`);
+    } else {
+      showToast("Push notifications active!");
     }
   } catch (err) {
-    console.warn("Push subscribe error:", err);
+    showToast(`Push catch: ${err?.message || err}`);
+    console.error("Push subscribe error:", err);
   }
 }
 
