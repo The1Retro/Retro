@@ -1,11 +1,12 @@
 import { createDmStore } from "./dms.js";
+import { createGroupStore } from "./groups.js";
 import { supabase } from "./supabaseClient.js";
 
 const dmStore = createDmStore();
+const groupStore = createGroupStore();
 
-const GROUPS_STORAGE_KEY = "retro_groups_v1";
 const BLOCKED_STORAGE_KEY = "retro_blocked_v1";
-const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶"];
+const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶", "💋", "😔", "💔"];
 
 let signupAvatarDataUrl = "";
 let pendingEmail = "";
@@ -41,18 +42,6 @@ const state = {
     theme: localStorage.getItem("retro_theme") || "white",
   },
   blockedCodes: loadJson(BLOCKED_STORAGE_KEY, []),
-  groups: loadJson(GROUPS_STORAGE_KEY, [
-    {
-      id: "g1",
-      name: "Campus Squad",
-      avatar: "",
-      adminCode: localStorage.getItem("retro_code") || "RTR-0000",
-      members: [
-        { code: localStorage.getItem("retro_code") || "RTR-0000", name: localStorage.getItem("retro_name") || "You" },
-      ],
-      messages: [],
-    },
-  ]),
   calls: [
     { name: "Shakur", type: "Voice · Incoming", time: "Today, 9:40 PM" },
     { name: "Susan", type: "Video · Outgoing", time: "Yesterday" },
@@ -240,15 +229,15 @@ function renderDms() {
 }
 
 function renderGroups() {
-  if (state.groups.length === 0) {
+  const groups = groupStore.listGroups();
+  if (groups.length === 0) {
     $("groupList").innerHTML = `<p class="page-sub">No groups yet. Tap + New Group to create one.</p>`;
     return;
   }
 
-  $("groupList").innerHTML = state.groups
+  $("groupList").innerHTML = groups
     .map((g) => {
-      const lastMsg = g.messages[g.messages.length - 1];
-      const preview = lastMsg ? lastMsg.text || (lastMsg.attachment ? lastMsg.attachment.name : "Media") : "No messages yet";
+      const preview = g.lastMessage || "No messages yet";
       const avatarHtml = g.avatar
         ? `<img src="${escapeHtml(g.avatar)}" alt="${escapeHtml(g.name)}" />`
         : escapeHtml(g.name.charAt(0).toUpperCase());
@@ -266,7 +255,7 @@ function renderGroups() {
 
   document.querySelectorAll("[data-open-group]").forEach((el) => {
     el.addEventListener("click", () => {
-      const group = state.groups.find((g) => g.id === el.dataset.openGroup);
+      const group = groupStore.getGroup(el.dataset.openGroup);
       if (group) openGroupThread(group);
     });
   });
@@ -306,6 +295,7 @@ function renderLists() {
 }
 
 async function openDmThread(thread) {
+  groupStore.unsubscribeGroup();
   state.activeThread = { kind: "dm", id: thread.id, peerCode: thread.peerCode };
   renderAvatarEl($("threadAvatar"), thread.name, thread.avatar || "");
   $("threadName").textContent = thread.name;
@@ -323,14 +313,22 @@ async function openDmThread(thread) {
   });
 }
 
-function openGroupThread(group) {
+async function openGroupThread(group) {
   dmStore.unsubscribeThread();
   state.activeThread = { kind: "group", id: group.id };
   renderAvatarEl($("threadAvatar"), group.name, group.avatar);
   $("threadName").textContent = group.name;
   $("threadStatus").textContent = `${group.members.length} members`;
-  renderMessages();
   $("threadOverlay").classList.add("open");
+
+  renderMessages();
+  await groupStore.loadMessages(group.id);
+  renderMessages();
+
+  groupStore.subscribeGroup(group.id, () => {
+    renderMessages();
+    renderGroups();
+  });
 }
 
 function renderAttachmentHtml(att) {
@@ -350,13 +348,7 @@ function renderMessages() {
   const active = state.activeThread;
   if (!active) return;
 
-  let msgs = [];
-  if (active.kind === "dm") {
-    msgs = dmStore.getMessages(active.id);
-  } else {
-    const group = state.groups.find((g) => g.id === active.id);
-    msgs = group ? group.messages : [];
-  }
+  const msgs = active.kind === "dm" ? dmStore.getMessages(active.id) : groupStore.getMessages(active.id);
 
   $("threadMessages").innerHTML = msgs
     .map((m) => {
@@ -375,6 +367,7 @@ function renderMessages() {
 
 $("closeThreadBtn").addEventListener("click", () => {
   dmStore.unsubscribeThread();
+  groupStore.unsubscribeGroup();
   state.activeThread = null;
   state.pendingAttachment = null;
   $("attachmentPreview").classList.add("hidden");
@@ -484,15 +477,8 @@ $("messageForm").addEventListener("submit", async (e) => {
     await dmStore.sendMessage(active.id, state.profile.code, payloadText, attachment);
     renderDms();
   } else {
-    const group = state.groups.find((g) => g.id === active.id);
-    if (!group) return;
-    group.messages.push({
-      senderCode: state.profile.code,
-      senderName: state.profile.name,
-      text,
-      attachment,
-    });
-    saveJson(GROUPS_STORAGE_KEY, state.groups);
+    const payloadText = text || (attachment.kind === "audio" ? "Voice note" : attachment.name);
+    await groupStore.sendMessage(active.id, payloadText, attachment);
     renderGroups();
   }
 
@@ -557,7 +543,7 @@ $("openThreadInfoBtn").addEventListener("click", () => {
 });
 
 function renderGroupInfoPage(groupId) {
-  const group = state.groups.find((g) => g.id === groupId);
+  const group = groupStore.getGroup(groupId);
   if (!group) return;
   const isAdmin = group.adminCode === state.profile.code;
 
@@ -628,10 +614,13 @@ function renderGroupInfoPage(groupId) {
       const file = e.target.files?.[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => {
-        group.avatar = reader.result;
-        saveJson(GROUPS_STORAGE_KEY, state.groups);
-        renderAvatarEl($("threadAvatar"), group.name, group.avatar);
+      reader.onload = async () => {
+        const publicUrl = await groupStore.updateGroupAvatar(group.id, reader.result, file.type);
+        if (!publicUrl) {
+          showToast("Failed to update group DP");
+          return;
+        }
+        renderAvatarEl($("threadAvatar"), group.name, publicUrl);
         renderGroups();
         renderGroupInfoPage(group.id);
         showToast("Group DP updated");
@@ -639,11 +628,14 @@ function renderGroupInfoPage(groupId) {
       reader.readAsDataURL(file);
     });
 
-    $("saveGroupNameBtn").addEventListener("click", () => {
+    $("saveGroupNameBtn").addEventListener("click", async () => {
       const nextName = $("editGroupNameInput").value.trim();
       if (!nextName) return;
-      group.name = nextName;
-      saveJson(GROUPS_STORAGE_KEY, state.groups);
+      const ok = await groupStore.updateGroupName(group.id, nextName);
+      if (!ok) {
+        showToast("Could not rename group");
+        return;
+      }
       $("threadName").textContent = nextName;
       renderGroups();
       showToast("Group renamed");
@@ -652,17 +644,11 @@ function renderGroupInfoPage(groupId) {
     $("addMemberBtn").addEventListener("click", async () => {
       const code = $("addMemberCodeInput").value.trim().toUpperCase();
       if (!code) return;
-      if (group.members.some((m) => m.code === code)) {
-        showToast("Already in group");
+      const res = await groupStore.addMember(group.id, code);
+      if (!res.ok) {
+        showToast(res.reason || "Could not add member");
         return;
       }
-      const { data: found } = await supabase
-        .from("profiles")
-        .select("chat_code, name")
-        .eq("chat_code", code)
-        .maybeSingle();
-      group.members.push({ code, name: found?.name || code });
-      saveJson(GROUPS_STORAGE_KEY, state.groups);
       $("threadStatus").textContent = `${group.members.length} members`;
       renderGroups();
       renderGroupInfoPage(group.id);
@@ -670,10 +656,13 @@ function renderGroupInfoPage(groupId) {
     });
 
     document.querySelectorAll("[data-remove-member]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const code = btn.dataset.removeMember;
-        group.members = group.members.filter((m) => m.code !== code);
-        saveJson(GROUPS_STORAGE_KEY, state.groups);
+        const ok = await groupStore.removeMember(group.id, code);
+        if (!ok) {
+          showToast("Could not remove member");
+          return;
+        }
         $("threadStatus").textContent = `${group.members.length} members`;
         renderGroups();
         renderGroupInfoPage(group.id);
@@ -681,9 +670,13 @@ function renderGroupInfoPage(groupId) {
       });
     });
 
-    $("deleteGroupBtn").addEventListener("click", () => {
-      state.groups = state.groups.filter((g) => g.id !== group.id);
-      saveJson(GROUPS_STORAGE_KEY, state.groups);
+    $("deleteGroupBtn").addEventListener("click", async () => {
+      const ok = await groupStore.deleteGroup(group.id);
+      if (!ok) {
+        showToast("Could not delete group");
+        return;
+      }
+      groupStore.unsubscribeGroup();
       $("threadInfoPage").classList.remove("open");
       $("threadOverlay").classList.remove("open");
       state.activeThread = null;
@@ -697,9 +690,9 @@ $("closeThreadInfoBtn").addEventListener("click", () => {
   $("threadInfoPage").classList.remove("open");
 });
 
-// Create New Group
+// Create New Group (Supabase)
 $("newGroupBtn").addEventListener("click", () => $("newGroupModal").classList.add("open"));
-$("createGroupSubmitBtn").addEventListener("click", () => {
+$("createGroupSubmitBtn").addEventListener("click", async () => {
   const name = $("newGroupNameInput").value.trim();
   if (!name) return;
   const extraCodes = $("newGroupCodesInput")
@@ -707,23 +700,16 @@ $("createGroupSubmitBtn").addEventListener("click", () => {
     .map((c) => c.trim().toUpperCase())
     .filter((c) => c && c !== state.profile.code);
 
-  const members = [{ code: state.profile.code, name: state.profile.name }];
-  extraCodes.forEach((code) => {
-    if (!members.some((m) => m.code === code)) {
-      members.push({ code, name: code });
-    }
-  });
+  const btn = $("createGroupSubmitBtn");
+  btn.disabled = true;
+  const created = await groupStore.createGroup({ name, extraCodes });
+  btn.disabled = false;
 
-  const newGroup = {
-    id: `g-${Date.now()}`,
-    name,
-    avatar: "",
-    adminCode: state.profile.code,
-    members,
-    messages: [],
-  };
-  state.groups.unshift(newGroup);
-  saveJson(GROUPS_STORAGE_KEY, state.groups);
+  if (!created) {
+    showToast("Could not create group");
+    return;
+  }
+
   $("newGroupNameInput").value = "";
   $("newGroupCodesInput").value = "";
   $("newGroupModal").classList.remove("open");
@@ -832,6 +818,7 @@ $("saveNameBtn").addEventListener("click", async () => {
   if (!newName) return;
   state.profile.name = newName;
   safeSetStorage("retro_name", newName);
+  groupStore.setUser({ id: state.profile.id, code: state.profile.code, name: newName });
   if (pendingUser) {
     await supabase.auth.updateUser({ data: { name: newName } });
     await upsertProfileRow(pendingUser, { name: newName });
@@ -950,6 +937,7 @@ async function syncProfileFromUser(user) {
   }
 
   dmStore.setMyCode(code);
+  groupStore.setUser({ id: user.id, code, name });
   await upsertProfileRow(user, { name, chat_code: code, avatar_url: avatar });
 }
 
@@ -958,7 +946,7 @@ async function enterApp(user) {
   await syncProfileFromUser(user);
   applyTheme(state.profile.theme);
   renderProfile();
-  await dmStore.syncThreadsFromSupabase();
+  await Promise.all([dmStore.syncThreadsFromSupabase(), groupStore.syncGroups()]);
   renderLists();
   $("authGate").classList.remove("open");
 }
@@ -1155,6 +1143,7 @@ async function initAuthGate() {
   $("logoutBtn")?.addEventListener("click", async () => {
     await supabase.auth.signOut();
     dmStore.unsubscribeThread();
+    groupStore.unsubscribeGroup();
     pendingUser = null;
     $("profilePage").classList.remove("open");
     $("threadOverlay").classList.remove("open");
