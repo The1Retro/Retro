@@ -223,6 +223,7 @@ export function createGroupStore() {
       senderName: row.sender_name,
       text: row.text || "",
       attachment: row.attachment || null,
+      readBy: Array.isArray(row.read_by) ? row.read_by : [],
       createdAt: new Date(row.created_at).getTime(),
     }));
 
@@ -230,6 +231,23 @@ export function createGroupStore() {
     if (last) {
       group.lastMessage = last.text || last.attachment?.name || "Media";
       group.updatedAt = last.createdAt;
+    }
+    persist();
+    await markRead(groupId);
+  }
+
+  async function markRead(groupId) {
+    const group = getGroup(groupId);
+    if (!group || !myCode) return;
+    const unread = (group.messages || []).filter(
+      (m) => m.senderCode !== myCode && !(m.readBy || []).includes(myCode) && !String(m.id).startsWith("gmsg_")
+    );
+    if (unread.length === 0) return;
+
+    for (const m of unread) {
+      const nextReadBy = [...new Set([...(m.readBy || []), myCode])];
+      m.readBy = nextReadBy;
+      await supabase.from("group_messages").update({ read_by: nextReadBy }).eq("id", m.id);
     }
     persist();
   }
@@ -263,6 +281,7 @@ export function createGroupStore() {
       senderName: myName,
       text: clean,
       attachment: storedAttachment || attachment,
+      readBy: [myCode],
       createdAt: Date.now(),
     };
 
@@ -272,13 +291,23 @@ export function createGroupStore() {
     group.updatedAt = tempMsg.createdAt;
     persist();
 
-    await supabase.from("group_messages").insert({
-      group_id: groupId,
-      sender_code: myCode,
-      sender_name: myName,
-      text: clean,
-      attachment: storedAttachment,
-    });
+    const { data: inserted } = await supabase
+      .from("group_messages")
+      .insert({
+        group_id: groupId,
+        sender_code: myCode,
+        sender_name: myName,
+        text: clean,
+        attachment: storedAttachment,
+        read_by: [myCode],
+      })
+      .select()
+      .single();
+
+    if (inserted) {
+      tempMsg.id = inserted.id;
+      persist();
+    }
 
     return tempMsg;
   }
@@ -292,7 +321,7 @@ export function createGroupStore() {
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "group_messages", filter: `group_id=eq.${groupId}` },
-        (payload) => {
+        async (payload) => {
           const row = payload.new;
           if (!row || row.sender_code === myCode) return;
           const group = getGroup(groupId);
@@ -307,13 +336,30 @@ export function createGroupStore() {
             senderName: row.sender_name,
             text: row.text || "",
             attachment: row.attachment || null,
+            readBy: Array.isArray(row.read_by) ? row.read_by : [],
             createdAt: new Date(row.created_at).getTime(),
           };
           group.messages.push(incoming);
           group.lastMessage = incoming.text || incoming.attachment?.name || "Media";
           group.updatedAt = incoming.createdAt;
           persist();
+          await markRead(groupId);
           onMessage(incoming);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "group_messages", filter: `group_id=eq.${groupId}` },
+        (payload) => {
+          const row = payload.new;
+          if (!row) return;
+          const group = getGroup(groupId);
+          const match = group?.messages?.find((m) => m.id === row.id);
+          if (match) {
+            match.readBy = Array.isArray(row.read_by) ? row.read_by : match.readBy;
+            persist();
+            onMessage(match);
+          }
         }
       )
       .subscribe();
@@ -411,6 +457,7 @@ export function createGroupStore() {
     syncGroups,
     createGroup,
     loadMessages,
+    markRead,
     sendMessage,
     subscribeGroup,
     unsubscribeGroup,
