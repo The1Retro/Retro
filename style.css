@@ -1095,3 +1095,8 @@ input[type="date"] {
   padding: 10px 10px 10px 16px;
   margin: 14px 0 18px;
 }
+.pill-btn.added {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
