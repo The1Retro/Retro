@@ -183,7 +183,7 @@
         <div class="page-head">
           <div>
             <h2>Groups</h2>
-            <p class="page-sub">Groupchats</p>
+            
           </div>
           <button class="pill-btn" id="newGroupBtn" type="button">+ New Group</button>
         </div>
@@ -326,24 +326,41 @@
     </div>
   </div>
 
-  <!-- Create Group Modal -->
-  <div class="modal-backdrop center-modal" id="newGroupModal">
-    <div class="modal-card center-card">
-      <div class="modal-header">
-        <h3>New Group</h3>
-        <button class="close-btn" data-close="newGroupModal" type="button">&times;</button>
+  <!-- Full-Screen Create Group Page -->
+  <section class="fullpage" id="newGroupPage" aria-label="New Group">
+    <div class="fullpage-header">
+      <button class="icon-btn" id="closeNewGroupBtn" aria-label="Back" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+      </button>
+      <h2>New Group</h2>
+      <div class="spacer"></div>
+    </div>
+
+    <div class="fullpage-body">
+      <div class="auth-avatar-picker">
+        <label for="newGroupAvatarInput" class="auth-avatar-circle" title="Choose group picture">
+          <img id="newGroupAvatarPreview" class="auth-avatar-img" alt="Group photo" />
+          <span id="newGroupAvatarFallback" class="auth-avatar-fallback">+</span>
+        </label>
+        <input type="file" id="newGroupAvatarInput" accept="image/*" hidden />
       </div>
+
       <div class="field-group">
         <label for="newGroupNameInput">Group Name</label>
-        <input type="text" id="newGroupNameInput" placeholder="e.g. Studio Crew" />
+        <input type="text" id="newGroupNameInput" autocomplete="off" />
       </div>
+
       <div class="field-group">
-        <label for="newGroupCodesInput">Initial Member Codes (comma-separated)</label>
-        <input type="text" id="newGroupCodesInput" placeholder="RTR-4821, RTR-9053" />
+        <label>Add from Active Chats</label>
+        <div id="newGroupDmPicker"></div>
       </div>
+
       <button class="primary-btn full-w" id="createGroupSubmitBtn" type="button">Create Group</button>
     </div>
-  </div>
+  </section>
+
 
   <!-- Thread View -->
   <div class="thread-overlay" id="threadOverlay">
