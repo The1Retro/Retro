@@ -53,15 +53,27 @@ export function createDmStore(transport = null) {
     return thread;
   }
 
-  async function sendMessage(threadId, senderCode, text) {
-    const clean = text.trim();
-    if (!clean || !threadId) return null;
+  function clearThread(threadId) {
+    if (!threadId) return;
+    messagesByThread[threadId] = [];
+    const thread = threads.find((t) => t.id === threadId);
+    if (thread) {
+      thread.lastMessage = "";
+      thread.updatedAt = Date.now();
+    }
+    persist();
+  }
+
+  async function sendMessage(threadId, senderCode, text, attachment = null) {
+    const clean = (text || "").trim();
+    if ((!clean && !attachment) || !threadId) return null;
 
     const msg = {
       id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       threadId,
       senderCode,
       text: clean,
+      attachment,
       createdAt: Date.now(),
     };
 
@@ -70,12 +82,12 @@ export function createDmStore(transport = null) {
 
     const thread = threads.find((t) => t.id === threadId);
     if (thread) {
-      thread.lastMessage = clean;
+      thread.lastMessage = clean || (attachment?.name || "Media");
       thread.updatedAt = msg.createdAt;
     }
     persist();
 
-    // Hook for Supabase / Firebase later
+    // Hook for Supabase Realtime later
     if (transport?.sendMessage) {
       await transport.sendMessage(msg);
     }
@@ -112,6 +124,7 @@ export function createDmStore(transport = null) {
     listThreads,
     getMessages,
     openOrCreateDm,
+    clearThread,
     sendMessage,
     subscribeThread,
     unsubscribeThread,
