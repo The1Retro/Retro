@@ -11,6 +11,9 @@ const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨",
 let signupAvatarDataUrl = "";
 let pendingEmail = "";
 let pendingUser = null;
+let newGroupAvatarDataUrl = "";
+let newGroupAvatarMime = "image/jpeg";
+let selectedGroupCodes = new Set();
 
 function loadJson(key, fallback) {
   try {
@@ -577,6 +580,44 @@ function renderGroupInfoPage(groupId) {
     })
     .join("");
 
+  const addableDms = dmStore
+    .listThreads()
+    .filter(
+      (t) =>
+        t.peerCode &&
+        t.peerCode !== state.profile.code &&
+        !group.members.some((m) => m.code === t.peerCode)
+    );
+
+  const addFromDmHtml = isAdmin
+    ? `
+      <div class="field-group">
+        <label>Add from Active Chats</label>
+        ${
+          addableDms.length === 0
+            ? `<p class="page-sub">No active chats available to be added</p>`
+            : addableDms
+                .map((dm) => {
+                  const av = dm.avatar
+                    ? `<img src="${escapeHtml(dm.avatar)}" alt="${escapeHtml(dm.name)}" />`
+                    : escapeHtml((dm.name || "R").charAt(0).toUpperCase());
+                  return `
+                    <div class="member-row">
+                      <div class="member-meta">
+                        <div class="avatar-circle sm">${av}</div>
+                        <div>
+                          <div class="row-title">${escapeHtml(dm.name)}</div>
+                          <div class="row-sub">${escapeHtml(dm.peerCode)}</div>
+                        </div>
+                      </div>
+                      <button class="pill-btn" data-add-dm-member="${escapeHtml(dm.peerCode)}" type="button">Add</button>
+                    </div>`;
+                })
+                .join("")
+        }
+      </div>`
+    : "";
+
   const adminControlsHtml = isAdmin
     ? `
       <div class="field-group">
@@ -586,13 +627,7 @@ function renderGroupInfoPage(groupId) {
           <button class="primary-btn" id="saveGroupNameBtn" type="button">Save</button>
         </div>
       </div>
-      <div class="field-group">
-        <label>Add Member by Chat Code</label>
-        <div class="inline-field">
-          <input type="text" id="addMemberCodeInput" placeholder="e.g. RTR-4821" />
-          <button class="primary-btn" id="addMemberBtn" type="button">Add</button>
-        </div>
-      </div>
+      ${addFromDmHtml}
       <div class="info-actions">
         <button class="danger-btn" id="deleteGroupBtn" type="button">Delete group</button>
       </div>`
@@ -641,18 +676,19 @@ function renderGroupInfoPage(groupId) {
       showToast("Group renamed");
     });
 
-    $("addMemberBtn").addEventListener("click", async () => {
-      const code = $("addMemberCodeInput").value.trim().toUpperCase();
-      if (!code) return;
-      const res = await groupStore.addMember(group.id, code);
-      if (!res.ok) {
-        showToast(res.reason || "Could not add member");
-        return;
-      }
-      $("threadStatus").textContent = `${group.members.length} members`;
-      renderGroups();
-      renderGroupInfoPage(group.id);
-      showToast("Member added");
+    document.querySelectorAll("[data-add-dm-member]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const code = btn.dataset.addDmMember;
+        const res = await groupStore.addMember(group.id, code);
+        if (!res.ok) {
+          showToast(res.reason || "Could not add member");
+          return;
+        }
+        $("threadStatus").textContent = `${group.members.length} members`;
+        renderGroups();
+        renderGroupInfoPage(group.id);
+        showToast("Member added");
+      });
     });
 
     document.querySelectorAll("[data-remove-member]").forEach((btn) => {
@@ -690,19 +726,97 @@ $("closeThreadInfoBtn").addEventListener("click", () => {
   $("threadInfoPage").classList.remove("open");
 });
 
-// Create New Group (Supabase)
-$("newGroupBtn").addEventListener("click", () => $("newGroupModal").classList.add("open"));
+// ---------------- FULL-PAGE CREATE GROUP ----------------
+function resetNewGroupPage() {
+  newGroupAvatarDataUrl = "";
+  newGroupAvatarMime = "image/jpeg";
+  selectedGroupCodes = new Set();
+  $("newGroupNameInput").value = "";
+  $("newGroupAvatarInput").value = "";
+  $("newGroupAvatarPreview").classList.remove("show");
+  $("newGroupAvatarPreview").removeAttribute("src");
+  $("newGroupAvatarFallback").style.display = "grid";
+  $("newGroupAvatarFallback").textContent = "+";
+  renderNewGroupDmPicker();
+}
+
+function renderNewGroupDmPicker() {
+  const dmThreads = dmStore.listThreads().filter((t) => t.peerCode && t.peerCode !== state.profile.code);
+  if (dmThreads.length === 0) {
+    $("newGroupDmPicker").innerHTML = `<p class="page-sub">No active chats available to be added</p>`;
+    return;
+  }
+
+  $("newGroupDmPicker").innerHTML = dmThreads
+    .map((dm) => {
+      const added = selectedGroupCodes.has(dm.peerCode);
+      const avatarHtml = dm.avatar
+        ? `<img src="${escapeHtml(dm.avatar)}" alt="${escapeHtml(dm.name)}" />`
+        : escapeHtml((dm.name || "R").charAt(0).toUpperCase());
+      return `
+        <div class="member-row">
+          <div class="member-meta">
+            <div class="avatar-circle sm">${avatarHtml}</div>
+            <div>
+              <div class="row-title">${escapeHtml(dm.name)}</div>
+              <div class="row-sub">${escapeHtml(dm.peerCode)}</div>
+            </div>
+          </div>
+          <button type="button" class="pill-btn ${added ? "added" : ""}" data-pick-code="${escapeHtml(dm.peerCode)}">
+            ${added ? "Added" : "Add"}
+          </button>
+        </div>`;
+    })
+    .join("");
+
+  $("newGroupDmPicker").querySelectorAll("[data-pick-code]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const code = btn.dataset.pickCode;
+      if (selectedGroupCodes.has(code)) selectedGroupCodes.delete(code);
+      else selectedGroupCodes.add(code);
+      renderNewGroupDmPicker();
+    });
+  });
+}
+
+$("newGroupBtn").addEventListener("click", () => {
+  resetNewGroupPage();
+  $("newGroupPage").classList.add("open");
+});
+
+$("closeNewGroupBtn").addEventListener("click", () => {
+  $("newGroupPage").classList.remove("open");
+});
+
+$("newGroupAvatarInput").addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    newGroupAvatarDataUrl = reader.result;
+    newGroupAvatarMime = file.type || "image/jpeg";
+    $("newGroupAvatarPreview").src = newGroupAvatarDataUrl;
+    $("newGroupAvatarPreview").classList.add("show");
+    $("newGroupAvatarFallback").style.display = "none";
+  };
+  reader.readAsDataURL(file);
+});
+
 $("createGroupSubmitBtn").addEventListener("click", async () => {
   const name = $("newGroupNameInput").value.trim();
-  if (!name) return;
-  const extraCodes = $("newGroupCodesInput")
-    .value.split(",")
-    .map((c) => c.trim().toUpperCase())
-    .filter((c) => c && c !== state.profile.code);
+  if (!name) {
+    showToast("Enter a group name");
+    return;
+  }
 
   const btn = $("createGroupSubmitBtn");
   btn.disabled = true;
-  const created = await groupStore.createGroup({ name, extraCodes });
+  const created = await groupStore.createGroup({
+    name,
+    avatarDataUrl: newGroupAvatarDataUrl,
+    avatarMimeType: newGroupAvatarMime,
+    extraCodes: [...selectedGroupCodes],
+  });
   btn.disabled = false;
 
   if (!created) {
@@ -710,9 +824,7 @@ $("createGroupSubmitBtn").addEventListener("click", async () => {
     return;
   }
 
-  $("newGroupNameInput").value = "";
-  $("newGroupCodesInput").value = "";
-  $("newGroupModal").classList.remove("open");
+  $("newGroupPage").classList.remove("open");
   renderGroups();
   showToast("Group created");
 });
