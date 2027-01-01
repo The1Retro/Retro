@@ -29,17 +29,16 @@
           <input type="password" id="loginPassword" placeholder="••••••••" required autocomplete="current-password" />
         </div>
         <button type="button" class="auth-link" id="openForgotBtn">Forgot password?</button>
-        <button type="submit" class="primary-btn full-w">Log in</button>
+        <button type="submit" class="primary-btn full-w" id="loginSubmitBtn">Log in</button>
       </form>
 
       <!-- SIGN UP VIEW -->
       <form class="auth-form hidden" id="signupForm">
-        <div class="auth-avatar-row">
-          <div class="auth-avatar-wrap">
+        <div class="auth-avatar-picker">
+          <label for="signupAvatarInput" class="auth-avatar-circle" title="Choose profile picture">
             <img id="signupAvatarPreview" class="auth-avatar-img" alt="Preview" />
-            <div id="signupAvatarFallback" class="auth-avatar-fallback">+</div>
-          </div>
-          <label for="signupAvatarInput" class="pill-btn">Add photo (optional)</label>
+            <span id="signupAvatarFallback" class="auth-avatar-fallback">+</span>
+          </label>
           <input type="file" id="signupAvatarInput" accept="image/*" hidden />
         </div>
 
@@ -47,32 +46,59 @@
           <label for="signupName">Name</label>
           <input type="text" id="signupName" placeholder="Your name" required autocomplete="name" />
         </div>
+
         <div class="field-group">
           <label for="signupEmail">Email</label>
           <input type="email" id="signupEmail" placeholder="you@example.com" required autocomplete="email" />
         </div>
+
         <div class="field-group">
-          <label for="signupAge">Age (16+)</label>
-          <input type="number" id="signupAge" placeholder="16 or older" min="16" max="120" required />
+          <label for="signupDob">Date of birth (16+)</label>
+          <input type="date" id="signupDob" required />
         </div>
+
         <div class="field-group">
           <label for="signupPassword">Password</label>
           <input type="password" id="signupPassword" placeholder="At least 6 characters" minlength="6" required autocomplete="new-password" />
         </div>
-        <button type="submit" class="primary-btn full-w">Create account</button>
+
+        <button type="submit" class="primary-btn full-w" id="signupSubmitBtn">Create account</button>
+      </form>
+
+      <!-- EMAIL VERIFICATION STEP (AFTER SIGN UP) -->
+      <form class="auth-form hidden" id="verifySignupForm">
+        <p class="modal-sub center-text" id="verifySignupText">
+          Enter the code sent to your email to verify your account.
+        </p>
+        <div class="field-group">
+          <label for="verifySignupCode">Verification Code</label>
+          <input type="text" id="verifySignupCode" inputmode="numeric" placeholder="Enter email code" required />
+        </div>
+        <button type="submit" class="primary-btn full-w" id="verifySignupSubmitBtn">Verify &amp; continue</button>
+        <button type="button" class="auth-link center" id="resendSignupCodeBtn">Resend code</button>
       </form>
 
       <!-- FORGOT PASSWORD VIEW -->
       <form class="auth-form hidden" id="forgotForm">
         <div class="field-group">
           <label for="forgotEmail">Account Email</label>
-          <input type="email" id="forgotEmail" placeholder="you@example.com" required autocomplete="email" />
+          <div class="code-verify-row">
+            <input type="email" id="forgotEmail" placeholder="you@example.com" required autocomplete="email" />
+            <button type="button" class="pill-btn" id="sendResetCodeBtn">Send code</button>
+          </div>
         </div>
-        <div class="field-group">
+
+        <div class="field-group hidden" id="forgotCodeGroup">
+          <label for="forgotCodeInput">Reset Code</label>
+          <input type="text" id="forgotCodeInput" inputmode="numeric" placeholder="Enter code from email" />
+        </div>
+
+        <div class="field-group hidden" id="forgotNewPassGroup">
           <label for="forgotNewPassword">New Password</label>
-          <input type="password" id="forgotNewPassword" placeholder="At least 6 characters" minlength="6" required />
+          <input type="password" id="forgotNewPassword" placeholder="At least 6 characters" minlength="6" />
         </div>
-        <button type="submit" class="primary-btn full-w">Reset password</button>
+
+        <button type="submit" class="primary-btn full-w hidden" id="forgotSubmitBtn">Reset password</button>
         <button type="button" class="auth-link center" id="backToLoginBtn">Back to log in</button>
       </form>
 
@@ -140,7 +166,7 @@
         <div class="page-head">
           <div>
             <h2>Calls</h2>
-            <p class="page-sub">Voice & video history</p>
+            <p class="page-sub">Voice &amp; video history</p>
           </div>
         </div>
         <div class="list" id="callList"></div>
@@ -151,7 +177,7 @@
         <div class="page-head">
           <div>
             <h2>Games</h2>
-            <p class="page-sub">Mini-games & match invites</p>
+            <p class="page-sub">Mini-games &amp; match invites</p>
           </div>
         </div>
         <div class="game-grid" id="gameGrid"></div>
