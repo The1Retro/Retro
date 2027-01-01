@@ -202,11 +202,17 @@ async function upsertProfileRow(user, overrides = {}) {
     id: user.id,
     chat_code: (overrides.chat_code || meta.chat_code || state.profile.code || generateChatCode()).toUpperCase(),
     name: overrides.name || meta.name || user.email?.split("@")[0] || "User",
+    display_name: overrides.name || meta.name || user.email?.split("@")[0] || "User",
     avatar_url: overrides.avatar_url !== undefined ? overrides.avatar_url : meta.avatar_url || state.profile.avatar || "",
     dob: meta.dob || null,
   };
-  await supabase.from("profiles").upsert(payload, { onConflict: "id" });
+  const { error } = await supabase.from("profiles").upsert(payload, { onConflict: "id" });
+  if (error) {
+    console.error("Profile upsert error:", error.message);
+    showToast(`Profile save error: ${error.message}`);
+  }
 }
+
 
 // ---------------- GLOBAL ONLINE PRESENCE & TYPING ----------------
 function initGlobalPresence() {
