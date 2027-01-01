@@ -2,6 +2,23 @@ import { createDmStore } from "./dms.js";
 
 const dmStore = createDmStore();
 
+const GROUPS_STORAGE_KEY = "retro_groups_v1";
+const BLOCKED_STORAGE_KEY = "retro_blocked_v1";
+const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶"];
+
+function loadJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJson(key, value) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
 const state = {
   profile: {
     name: localStorage.getItem("retro_name") || "Mustapha",
@@ -9,11 +26,21 @@ const state = {
     avatar: localStorage.getItem("retro_avatar") || "",
     theme: localStorage.getItem("retro_theme") || "white",
   },
-  // Placeholder sample items for Groups / Calls / Games (will swap later)
-  groups: [
-    { id: "g1", name: "Campus Squad", members: 6, last: "Who's pulling up?" },
-    { id: "g2", name: "Late Night Games", members: 4, last: "Rematch in Tic-Tac-Toe" },
-  ],
+  blockedCodes: loadJson(BLOCKED_STORAGE_KEY, []),
+  groups: loadJson(GROUPS_STORAGE_KEY, [
+    {
+      id: "g1",
+      name: "Campus Squad",
+      avatar: "",
+      adminCode: localStorage.getItem("retro_code") || "RTR-7392",
+      members: [
+        { code: localStorage.getItem("retro_code") || "RTR-7392", name: "Mustapha" },
+        { code: "RTR-4821", name: "Mercy" },
+        { code: "RTR-9053", name: "Daniel" },
+      ],
+      messages: [{ senderCode: "RTR-4821", senderName: "Mercy", text: "Who's pulling up?" }],
+    },
+  ]),
   calls: [
     { name: "Shakur", type: "Voice · Incoming", time: "Today, 9:40 PM" },
     { name: "Susan", type: "Video · Outgoing", time: "Yesterday" },
@@ -28,7 +55,10 @@ const state = {
     "RTR-4821": { name: "Mercy", online: true },
     "RTR-9053": { name: "Daniel", online: false },
   },
-  activeThreadId: null,
+  activeThread: null, // { kind: "dm" | "group", id, peerCode? }
+  pendingAttachment: null,
+  recorder: null,
+  recordChunks: [],
 };
 
 if (!localStorage.getItem("retro_code")) {
@@ -36,6 +66,21 @@ if (!localStorage.getItem("retro_code")) {
 }
 
 const $ = (id) => document.getElementById(id);
+
+function syncViewportHeight() {
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  document.documentElement.style.setProperty("--vvh", `${h}px`);
+}
+
+syncViewportHeight();
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", () => {
+    syncViewportHeight();
+    if ($("threadOverlay").classList.contains("open")) {
+      $("threadMessages").scrollTop = $("threadMessages").scrollHeight;
+    }
+  });
+}
 
 function showToast(text) {
   const toast = $("toast");
@@ -47,6 +92,14 @@ function showToast(text) {
 function formatTime(ts) {
   if (!ts) return "";
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function escapeHtml(str = "") {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function applyTheme(theme) {
@@ -67,6 +120,14 @@ function setNameEditMode(editing) {
   }
 }
 
+function renderAvatarEl(el, name, avatar) {
+  if (avatar) {
+    el.innerHTML = `<img src="${avatar}" alt="${escapeHtml(name)}" />`;
+  } else {
+    el.textContent = (name || "R").charAt(0).toUpperCase();
+  }
+}
+
 function renderProfile() {
   $("profileNameText").textContent = state.profile.name;
   $("displayNameInput").value = state.profile.name;
@@ -75,10 +136,10 @@ function renderProfile() {
   const fallback = $("profileAvatarFallback");
   if (state.profile.avatar) {
     img.src = state.profile.avatar;
-    img.style.display = "block";
+    img.classList.add("show");
     fallback.style.display = "none";
   } else {
-    img.style.display = "none";
+    img.classList.remove("show");
     fallback.style.display = "grid";
     fallback.textContent = state.profile.name.charAt(0).toUpperCase() || "R";
   }
@@ -92,53 +153,76 @@ function renderDms() {
   }
 
   $("dmList").innerHTML = threads
-    .map(
-      (dm) => `
-      <div class="card-row" data-open-dm="${dm.id}" data-thread-name="${dm.name}" data-thread-status="${dm.online ? "Online" : dm.peerCode}">
-        <div class="avatar-circle">${dm.name.charAt(0).toUpperCase()}</div>
+    .map((dm) => {
+      const blocked = state.blockedCodes.includes(dm.peerCode);
+      const sub = blocked ? "Blocked" : dm.lastMessage || "Say hi...";
+      return `
+      <div class="card-row" data-open-dm="${dm.id}">
+        <div class="avatar-circle">${escapeHtml(dm.name.charAt(0).toUpperCase())}</div>
         <div class="row-meta">
-          <div class="row-title">${dm.name}</div>
-          <div class="row-sub">${dm.lastMessage || "Say hi..."}</div>
+          <div class="row-title">${escapeHtml(dm.name)}</div>
+          <div class="row-sub">${escapeHtml(sub)}</div>
         </div>
         <div class="row-right">${formatTime(dm.updatedAt)}</div>
-      </div>`
-    )
+      </div>`;
+    })
     .join("");
 
   document.querySelectorAll("[data-open-dm]").forEach((el) => {
     el.addEventListener("click", () => {
-      openThread(el.dataset.openDm, el.dataset.threadName, el.dataset.threadStatus);
+      const thread = dmStore.listThreads().find((t) => t.id === el.dataset.openDm);
+      if (thread) openDmThread(thread);
+    });
+  });
+}
+
+function renderGroups() {
+  if (state.groups.length === 0) {
+    $("groupList").innerHTML = `<p class="page-sub">No groups yet. Tap + New Group to create one.</p>`;
+    return;
+  }
+
+  $("groupList").innerHTML = state.groups
+    .map((g) => {
+      const lastMsg = g.messages[g.messages.length - 1];
+      const preview = lastMsg ? lastMsg.text || (lastMsg.attachment ? lastMsg.attachment.name : "Media") : "No messages yet";
+      const avatarHtml = g.avatar
+        ? `<img src="${g.avatar}" alt="${escapeHtml(g.name)}" />`
+        : escapeHtml(g.name.charAt(0).toUpperCase());
+      return `
+      <div class="card-row" data-open-group="${g.id}">
+        <div class="avatar-circle">${avatarHtml}</div>
+        <div class="row-meta">
+          <div class="row-title">${escapeHtml(g.name)}</div>
+          <div class="row-sub">${escapeHtml(preview)}</div>
+        </div>
+        <div class="row-right">${g.members.length}</div>
+      </div>`;
+    })
+    .join("");
+
+  document.querySelectorAll("[data-open-group]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const group = state.groups.find((g) => g.id === el.dataset.openGroup);
+      if (group) openGroupThread(group);
     });
   });
 }
 
 function renderLists() {
   renderDms();
-
-  $("groupList").innerHTML = state.groups
-    .map(
-      (g) => `
-      <div class="card-row" data-open-thread="${g.id}" data-thread-name="${g.name}" data-thread-status="${g.members} members">
-        <div class="avatar-circle">${g.name.charAt(0)}</div>
-        <div class="row-meta">
-          <div class="row-title">${g.name}</div>
-          <div class="row-sub">${g.last}</div>
-        </div>
-        <div class="row-right">${g.members}</div>
-      </div>`
-    )
-    .join("");
+  renderGroups();
 
   $("callList").innerHTML = state.calls
     .map(
       (c) => `
       <div class="card-row">
-        <div class="avatar-circle">${c.name.charAt(0)}</div>
+        <div class="avatar-circle">${escapeHtml(c.name.charAt(0))}</div>
         <div class="row-meta">
-          <div class="row-title">${c.name}</div>
-          <div class="row-sub">${c.type}</div>
+          <div class="row-title">${escapeHtml(c.name)}</div>
+          <div class="row-sub">${escapeHtml(c.type)}</div>
         </div>
-        <div class="row-right">${c.time}</div>
+        <div class="row-right">${escapeHtml(c.time)}</div>
       </div>`
     )
     .join("");
@@ -146,45 +230,76 @@ function renderLists() {
   $("gameGrid").innerHTML = state.games
     .map(
       (game) => `
-      <div class="game-card" data-game-title="${game.title}">
-        <h4>${game.title}</h4>
-        <p>${game.desc}</p>
+      <div class="game-card" data-game-title="${escapeHtml(game.title)}">
+        <h4>${escapeHtml(game.title)}</h4>
+        <p>${escapeHtml(game.desc)}</p>
       </div>`
     )
     .join("");
 
   document.querySelectorAll("[data-game-title]").forEach((card) => {
-    card.addEventListener("click", () => {
-      showToast(`${card.dataset.gameTitle} coming next`);
-    });
-  });
-
-  document.querySelectorAll("[data-open-thread]").forEach((el) => {
-    el.addEventListener("click", () => {
-      openThread(el.dataset.openThread, el.dataset.threadName, el.dataset.threadStatus);
-    });
+    card.addEventListener("click", () => showToast(`${card.dataset.gameTitle} coming next`));
   });
 }
 
-function openThread(id, name, status) {
-  state.activeThreadId = id;
-  $("threadName").textContent = name;
-  $("threadStatus").textContent = status;
+function openDmThread(thread) {
+  state.activeThread = { kind: "dm", id: thread.id, peerCode: thread.peerCode };
+  renderAvatarEl($("threadAvatar"), thread.name, "");
+  $("threadName").textContent = thread.name;
+  const blocked = state.blockedCodes.includes(thread.peerCode);
+  $("threadStatus").textContent = blocked ? "Blocked" : thread.online ? "Online" : thread.peerCode;
   renderMessages();
   $("threadOverlay").classList.add("open");
 
-  dmStore.subscribeThread(id, () => {
+  dmStore.subscribeThread(thread.id, () => {
     renderMessages();
     renderDms();
   });
 }
 
+function openGroupThread(group) {
+  dmStore.unsubscribeThread();
+  state.activeThread = { kind: "group", id: group.id };
+  renderAvatarEl($("threadAvatar"), group.name, group.avatar);
+  $("threadName").textContent = group.name;
+  $("threadStatus").textContent = `${group.members.length} members`;
+  renderMessages();
+  $("threadOverlay").classList.add("open");
+}
+
+function renderAttachmentHtml(att) {
+  if (!att) return "";
+  if (att.kind === "audio") {
+    return `<audio class="msg-audio" controls src="${att.dataUrl}"></audio>`;
+  }
+  if (att.kind === "image") {
+    return `<img class="msg-img" src="${att.dataUrl}" alt="${escapeHtml(att.name || "image")}" />`;
+  }
+  return `<a class="msg-file" href="${att.dataUrl}" download="${escapeHtml(att.name || "file")}">${escapeHtml(att.name || "Attachment")}</a>`;
+}
+
 function renderMessages() {
-  const msgs = dmStore.getMessages(state.activeThreadId);
+  const active = state.activeThread;
+  if (!active) return;
+
+  let msgs = [];
+  if (active.kind === "dm") {
+    msgs = dmStore.getMessages(active.id);
+  } else {
+    const group = state.groups.find((g) => g.id === active.id);
+    msgs = group ? group.messages : [];
+  }
+
   $("threadMessages").innerHTML = msgs
     .map((m) => {
       const side = m.senderCode === state.profile.code ? "me" : "them";
-      return `<div class="msg ${side}">${m.text}</div>`;
+      const senderLabel =
+        active.kind === "group" && side === "them"
+          ? `<div class="msg-sender">${escapeHtml(m.senderName || m.senderCode)}</div>`
+          : "";
+      const textHtml = m.text ? `<div>${escapeHtml(m.text)}</div>` : "";
+      const attHtml = renderAttachmentHtml(m.attachment);
+      return `<div class="msg ${side}">${senderLabel}${textHtml}${attHtml}</div>`;
     })
     .join("");
   $("threadMessages").scrollTop = $("threadMessages").scrollHeight;
@@ -192,22 +307,357 @@ function renderMessages() {
 
 $("closeThreadBtn").addEventListener("click", () => {
   dmStore.unsubscribeThread();
+  state.activeThread = null;
+  state.pendingAttachment = null;
+  $("attachmentPreview").classList.add("hidden");
+  $("emojiPopover").classList.add("hidden");
   $("threadOverlay").classList.remove("open");
 });
 
-$("messageForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const input = $("messageInput");
-  const text = input.value.trim();
-  if (!text || !state.activeThreadId) return;
-
-  await dmStore.sendMessage(state.activeThreadId, state.profile.code, text);
-  input.value = "";
-  renderMessages();
-  renderDms();
+// Emoji picker
+$("emojiPopover").innerHTML = EMOJIS.map((em) => `<button type="button" class="emoji-btn" data-em="${em}">${em}</button>`).join("");
+$("emojiBtn").addEventListener("click", () => $("emojiPopover").classList.toggle("hidden"));
+$("emojiPopover").querySelectorAll(".emoji-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    $("messageInput").value += btn.dataset.em;
+    $("messageInput").focus();
+  });
 });
 
-// Dock navigation across dedicated pages
+// File attachment
+$("attachBtn").addEventListener("click", () => $("fileAttachInput").click());
+$("fileAttachInput").addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const isImage = file.type.startsWith("image/");
+    state.pendingAttachment = {
+      kind: isImage ? "image" : "file",
+      name: file.name,
+      dataUrl: reader.result,
+    };
+    $("attachmentPreview").innerHTML = `
+      <span>Attached: <strong>${escapeHtml(file.name)}</strong></span>
+      <button type="button" class="pill-btn" id="clearAttBtn">Remove</button>`;
+    $("attachmentPreview").classList.remove("hidden");
+    $("clearAttBtn").addEventListener("click", () => {
+      state.pendingAttachment = null;
+      $("attachmentPreview").classList.add("hidden");
+      $("fileAttachInput").value = "";
+    });
+  };
+  reader.readAsDataURL(file);
+});
+
+// Voice note recording
+$("voiceBtn").addEventListener("click", async () => {
+  if (state.recorder && state.recorder.state === "recording") {
+    state.recorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    showToast("Voice recording unavailable here");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    state.recordChunks = [];
+    const rec = new MediaRecorder(stream);
+    state.recorder = rec;
+    rec.ondataavailable = (ev) => {
+      if (ev.data.size > 0) state.recordChunks.push(ev.data);
+    };
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      $("voiceBtn").classList.remove("recording");
+      $("recIndicator").classList.add("hidden");
+      const blob = new Blob(state.recordChunks, { type: "audio/webm" });
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.pendingAttachment = { kind: "audio", name: "Voice note", dataUrl: reader.result };
+        $("attachmentPreview").innerHTML = `
+          <span>Voice note ready</span>
+          <button type="button" class="pill-btn" id="clearAttBtn">Remove</button>`;
+        $("attachmentPreview").classList.remove("hidden");
+        $("clearAttBtn").addEventListener("click", () => {
+          state.pendingAttachment = null;
+          $("attachmentPreview").classList.add("hidden");
+        });
+      };
+      reader.readAsDataURL(blob);
+    };
+    rec.start();
+    $("voiceBtn").classList.add("recording");
+    $("recIndicator").classList.remove("hidden");
+  } catch {
+    showToast("Mic permission denied");
+  }
+});
+
+// Send message
+$("messageForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const active = state.activeThread;
+  if (!active) return;
+
+  if (active.kind === "dm" && state.blockedCodes.includes(active.peerCode)) {
+    showToast("Unblock user to send messages");
+    return;
+  }
+
+  const text = $("messageInput").value.trim();
+  const attachment = state.pendingAttachment;
+  if (!text && !attachment) return;
+
+  if (active.kind === "dm") {
+    const payloadText = text || (attachment.kind === "audio" ? "Voice note" : attachment.name);
+    await dmStore.sendMessage(active.id, state.profile.code, payloadText, attachment);
+    renderDms();
+  } else {
+    const group = state.groups.find((g) => g.id === active.id);
+    if (!group) return;
+    group.messages.push({
+      senderCode: state.profile.code,
+      senderName: state.profile.name,
+      text,
+      attachment,
+    });
+    saveJson(GROUPS_STORAGE_KEY, state.groups);
+    renderGroups();
+  }
+
+  $("messageInput").value = "";
+  state.pendingAttachment = null;
+  $("fileAttachInput").value = "";
+  $("attachmentPreview").classList.add("hidden");
+  $("emojiPopover").classList.add("hidden");
+  renderMessages();
+});
+
+// Full-Screen DM / Group Info Sheet
+$("openThreadInfoBtn").addEventListener("click", () => {
+  const active = state.activeThread;
+  if (!active) return;
+
+  if (active.kind === "dm") {
+    const dm = dmStore.listThreads().find((t) => t.id === active.id);
+    if (!dm) return;
+    const isBlocked = state.blockedCodes.includes(dm.peerCode);
+    $("infoPageTitle").textContent = "Contact Info";
+    $("threadInfoBody").innerHTML = `
+      <div class="profile-avatar-wrap">
+        <div class="profile-avatar-fallback">${escapeHtml(dm.name.charAt(0).toUpperCase())}</div>
+        <h3>${escapeHtml(dm.name)}</h3>
+        <span class="code-text">${escapeHtml(dm.peerCode)}</span>
+      </div>
+      <div class="info-actions">
+        <button class="pill-btn full-w" id="clearDmBtn" type="button">Clear chat</button>
+        <button class="danger-btn" id="toggleBlockBtn" type="button">${isBlocked ? "Unblock user" : "Block user"}</button>
+      </div>`;
+
+    $("clearDmBtn").addEventListener("click", () => {
+      if (typeof dmStore.clearThread === "function") {
+        dmStore.clearThread(dm.id);
+      }
+      renderMessages();
+      renderDms();
+      showToast("Chat cleared");
+    });
+
+    $("toggleBlockBtn").addEventListener("click", () => {
+      if (state.blockedCodes.includes(dm.peerCode)) {
+        state.blockedCodes = state.blockedCodes.filter((c) => c !== dm.peerCode);
+        showToast("User unblocked");
+      } else {
+        state.blockedCodes.push(dm.peerCode);
+        showToast("User blocked");
+      }
+      saveJson(BLOCKED_STORAGE_KEY, state.blockedCodes);
+      $("threadStatus").textContent = state.blockedCodes.includes(dm.peerCode) ? "Blocked" : dm.peerCode;
+      renderDms();
+      $("openThreadInfoBtn").click();
+    });
+  } else {
+    renderGroupInfoPage(active.id);
+  }
+
+  $("threadInfoPage").classList.add("open");
+});
+
+function renderGroupInfoPage(groupId) {
+  const group = state.groups.find((g) => g.id === groupId);
+  if (!group) return;
+  const isAdmin = group.adminCode === state.profile.code;
+
+  $("infoPageTitle").textContent = "Group Info";
+  const avatarHtml = group.avatar
+    ? `<img src="${group.avatar}" alt="${escapeHtml(group.name)}" class="profile-avatar show" />`
+    : `<div class="profile-avatar-fallback">${escapeHtml(group.name.charAt(0).toUpperCase())}</div>`;
+
+  const membersHtml = group.members
+    .map((m) => {
+      const isMe = m.code === state.profile.code;
+      const isMemberAdmin = m.code === group.adminCode;
+      const removeBtn =
+        isAdmin && !isMe
+          ? `<button class="pill-btn" data-remove-member="${escapeHtml(m.code)}" type="button">Remove</button>`
+          : "";
+      return `
+        <div class="member-row">
+          <div class="member-meta">
+            <div class="avatar-circle sm">${escapeHtml(m.name.charAt(0).toUpperCase())}</div>
+            <div>
+              <div class="row-title">${escapeHtml(m.name)}</div>
+              <div class="row-sub">${escapeHtml(m.code)}</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${isMemberAdmin ? `<span class="member-badge">Admin</span>` : ""}
+            ${removeBtn}
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  const adminControlsHtml = isAdmin
+    ? `
+      <div class="field-group">
+        <label>Group Name</label>
+        <div class="inline-field">
+          <input type="text" id="editGroupNameInput" value="${escapeHtml(group.name)}" />
+          <button class="primary-btn" id="saveGroupNameBtn" type="button">Save</button>
+        </div>
+      </div>
+      <div class="field-group">
+        <label>Add Member by Chat Code</label>
+        <div class="inline-field">
+          <input type="text" id="addMemberCodeInput" placeholder="e.g. RTR-4821" />
+          <button class="primary-btn" id="addMemberBtn" type="button">Add</button>
+        </div>
+      </div>
+      <div class="info-actions">
+        <button class="danger-btn" id="deleteGroupBtn" type="button">Delete group</button>
+      </div>`
+    : "";
+
+  $("threadInfoBody").innerHTML = `
+    <div class="profile-avatar-wrap">
+      ${avatarHtml}
+      ${isAdmin ? `<label for="groupAvatarInput" class="pill-btn">Change Group DP</label><input type="file" id="groupAvatarInput" accept="image/*" hidden />` : ""}
+    </div>
+    ${adminControlsHtml}
+    <div class="field-group">
+      <label>Members (${group.members.length})</label>
+      ${membersHtml}
+    </div>`;
+
+  if (isAdmin) {
+    $("groupAvatarInput").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        group.avatar = reader.result;
+        saveJson(GROUPS_STORAGE_KEY, state.groups);
+        renderAvatarEl($("threadAvatar"), group.name, group.avatar);
+        renderGroups();
+        renderGroupInfoPage(group.id);
+        showToast("Group DP updated");
+      };
+      reader.readAsDataURL(file);
+    });
+
+    $("saveGroupNameBtn").addEventListener("click", () => {
+      const nextName = $("editGroupNameInput").value.trim();
+      if (!nextName) return;
+      group.name = nextName;
+      saveJson(GROUPS_STORAGE_KEY, state.groups);
+      $("threadName").textContent = nextName;
+      renderGroups();
+      showToast("Group renamed");
+    });
+
+    $("addMemberBtn").addEventListener("click", () => {
+      const code = $("addMemberCodeInput").value.trim().toUpperCase();
+      if (!code) return;
+      if (group.members.some((m) => m.code === code)) {
+        showToast("Already in group");
+        return;
+      }
+      const known = state.codeDirectory[code];
+      group.members.push({ code, name: known ? known.name : code });
+      saveJson(GROUPS_STORAGE_KEY, state.groups);
+      $("threadStatus").textContent = `${group.members.length} members`;
+      renderGroups();
+      renderGroupInfoPage(group.id);
+      showToast("Member added");
+    });
+
+    document.querySelectorAll("[data-remove-member]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const code = btn.dataset.removeMember;
+        group.members = group.members.filter((m) => m.code !== code);
+        saveJson(GROUPS_STORAGE_KEY, state.groups);
+        $("threadStatus").textContent = `${group.members.length} members`;
+        renderGroups();
+        renderGroupInfoPage(group.id);
+        showToast("Member removed");
+      });
+    });
+
+    $("deleteGroupBtn").addEventListener("click", () => {
+      state.groups = state.groups.filter((g) => g.id !== group.id);
+      saveJson(GROUPS_STORAGE_KEY, state.groups);
+      $("threadInfoPage").classList.remove("open");
+      $("threadOverlay").classList.remove("open");
+      state.activeThread = null;
+      renderGroups();
+      showToast("Group deleted");
+    });
+  }
+}
+
+$("closeThreadInfoBtn").addEventListener("click", () => {
+  $("threadInfoPage").classList.remove("open");
+});
+
+// Create New Group
+$("newGroupBtn").addEventListener("click", () => $("newGroupModal").classList.add("open"));
+$("createGroupSubmitBtn").addEventListener("click", () => {
+  const name = $("newGroupNameInput").value.trim();
+  if (!name) return;
+  const extraCodes = $("newGroupCodesInput")
+    .value.split(",")
+    .map((c) => c.trim().toUpperCase())
+    .filter((c) => c && c !== state.profile.code);
+
+  const members = [{ code: state.profile.code, name: state.profile.name }];
+  extraCodes.forEach((code) => {
+    if (!members.some((m) => m.code === code)) {
+      const known = state.codeDirectory[code];
+      members.push({ code, name: known ? known.name : code });
+    }
+  });
+
+  const newGroup = {
+    id: `g-${Date.now()}`,
+    name,
+    avatar: "",
+    adminCode: state.profile.code,
+    members,
+    messages: [],
+  };
+  state.groups.unshift(newGroup);
+  saveJson(GROUPS_STORAGE_KEY, state.groups);
+  $("newGroupNameInput").value = "";
+  $("newGroupCodesInput").value = "";
+  $("newGroupModal").classList.remove("open");
+  renderGroups();
+  showToast("Group created");
+});
+
+// Dock navigation
 document.querySelectorAll(".dock-item").forEach((btn) => {
   btn.addEventListener("click", () => {
     const tab = btn.dataset.tab;
@@ -218,7 +668,7 @@ document.querySelectorAll(".dock-item").forEach((btn) => {
   });
 });
 
-// Full-screen Profile page
+// Profile page
 $("openProfileBtn").addEventListener("click", () => {
   setNameEditMode(false);
   renderProfile();
@@ -248,27 +698,23 @@ $("lookupCodeBtn").addEventListener("click", () => {
   const result = $("searchResult");
   const user = state.codeDirectory[code];
   if (!user) {
-    result.innerHTML = `<p class="modal-sub">No user found for <strong>${code || "that code"}</strong>.</p>`;
+    result.innerHTML = `<p class="modal-sub">No user found for <strong>${escapeHtml(code || "that code")}</strong>.</p>`;
     return;
   }
   result.innerHTML = `
     <div class="card-row">
-      <div class="avatar-circle">${user.name.charAt(0)}</div>
+      <div class="avatar-circle">${escapeHtml(user.name.charAt(0))}</div>
       <div class="row-meta">
-        <div class="row-title">${user.name}</div>
-        <div class="row-sub">${code}</div>
+        <div class="row-title">${escapeHtml(user.name)}</div>
+        <div class="row-sub">${escapeHtml(code)}</div>
       </div>
-      <button class="primary-btn" id="startDmFromCode">Message</button>
+      <button class="primary-btn" id="startDmFromCode" type="button">Message</button>
     </div>`;
   $("startDmFromCode").addEventListener("click", () => {
-    const thread = dmStore.openOrCreateDm({
-      code,
-      name: user.name,
-      online: user.online,
-    });
+    const thread = dmStore.openOrCreateDm({ code, name: user.name, online: user.online });
     $("searchModal").classList.remove("open");
     renderDms();
-    openThread(thread.id, thread.name, thread.online ? "Online" : thread.peerCode);
+    openDmThread(thread);
   });
 });
 
