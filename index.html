@@ -33,7 +33,7 @@
       <section class="view active" id="view-chats">
         <div class="page-head">
           <h2>Chats</h2>
-             </div>
+        </div>
         <div class="list" id="dmList"></div>
       </section>
 
@@ -44,7 +44,7 @@
             <h2>Groups</h2>
             <p class="page-sub">Shared rooms & squad threads</p>
           </div>
-          <button class="pill-btn" id="newGroupBtn">+ New Group</button>
+          <button class="pill-btn" id="newGroupBtn" type="button">+ New Group</button>
         </div>
         <div class="list" id="groupList"></div>
       </section>
@@ -74,14 +74,14 @@
 
     <!-- Floating Neutral Liquid Glass Dock -->
     <nav class="liquid-dock" aria-label="Primary Navigation">
-      <button class="dock-item active" data-tab="chats">
+      <button class="dock-item active" data-tab="chats" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
         </svg>
         <span>Chats</span>
       </button>
 
-      <button class="dock-item" data-tab="groups">
+      <button class="dock-item" data-tab="groups" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
           <circle cx="9" cy="7" r="4"></circle>
@@ -91,14 +91,14 @@
         <span>Groups</span>
       </button>
 
-      <button class="dock-item" data-tab="calls">
+      <button class="dock-item" data-tab="calls" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.79 19.79 0 0 1 11.19 19 19.5 19.5 0 0 1 5 12.81 19.79 19.79 0 0 1 2.08 4.18 2 2 0 0 1 4.06 2h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.63 2.62a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.46-1.15a2 2 0 0 1 2.11-.45c.84.3 1.72.51 2.62.63A2 2 0 0 1 22 16.92z"></path>
         </svg>
         <span>Calls</span>
       </button>
 
-      <button class="dock-item" data-tab="games">
+      <button class="dock-item" data-tab="games" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="6" width="20" height="12" rx="4"></rect>
           <line x1="6" y1="12" x2="10" y2="12"></line>
@@ -114,7 +114,7 @@
   <!-- Full-Screen Profile Page -->
   <section class="fullpage" id="profilePage" aria-label="Profile">
     <div class="fullpage-header">
-      <button class="icon-btn" id="closeProfileBtn" aria-label="Back">
+      <button class="icon-btn" id="closeProfileBtn" aria-label="Back" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="15 18 9 12 15 6"></polyline>
         </svg>
@@ -131,7 +131,6 @@
         <input type="file" id="avatarUpload" accept="image/*" hidden />
       </div>
 
-      <!-- Locked Name + Change Name Button -->
       <div class="field-group">
         <label>Name</label>
         <div class="name-display-row" id="nameDisplayRow">
@@ -145,7 +144,6 @@
         </div>
       </div>
 
-      <!-- Permanent Chat Code -->
       <div class="field-group">
         <label>Your Chat Code</label>
         <div class="code-box">
@@ -155,13 +153,12 @@
         <small class="hint">Permanent code — share this so people can add you.</small>
       </div>
 
-      <!-- Theme Switcher (does NOT tint the glass dock) -->
       <div class="field-group">
         <label>Theme</label>
         <div class="theme-grid">
           <button class="theme-chip" data-set-theme="black" type="button">Black</button>
-<button class="theme-chip active" data-set-theme="white" type="button">White</button>
-  <button class="theme-chip" data-set-theme="pink" type="button">Pink</button>
+          <button class="theme-chip active" data-set-theme="white" type="button">White</button>
+          <button class="theme-chip" data-set-theme="pink" type="button">Pink</button>
           <button class="theme-chip" data-set-theme="blue" type="button">Blue</button>
         </div>
       </div>
@@ -173,7 +170,7 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3>Find by Chat Code</h3>
-        <button class="close-btn" data-close="searchModal">&times;</button>
+        <button class="close-btn" data-close="searchModal" type="button">&times;</button>
       </div>
       <p class="modal-sub">Enter a user's permanent chat code to start a DM.</p>
       <div class="code-search-row">
@@ -184,28 +181,104 @@
     </div>
   </div>
 
+  <!-- Create Group Modal -->
+  <div class="modal-backdrop center-modal" id="newGroupModal">
+    <div class="modal-card center-card">
+      <div class="modal-header">
+        <h3>New Group</h3>
+        <button class="close-btn" data-close="newGroupModal" type="button">&times;</button>
+      </div>
+      <div class="field-group">
+        <label for="newGroupNameInput">Group Name</label>
+        <input type="text" id="newGroupNameInput" placeholder="e.g. Studio Crew" />
+      </div>
+      <div class="field-group">
+        <label for="newGroupCodesInput">Initial Member Codes (comma-separated)</label>
+        <input type="text" id="newGroupCodesInput" placeholder="RTR-4821, RTR-9053" />
+      </div>
+      <button class="primary-btn full-w" id="createGroupSubmitBtn" type="button">Create Group</button>
+    </div>
+  </div>
+
   <!-- Thread View -->
   <div class="thread-overlay" id="threadOverlay">
     <div class="thread-header">
-      <button class="icon-btn" id="closeThreadBtn" aria-label="Back">
+      <button class="icon-btn" id="closeThreadBtn" aria-label="Back" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="15 18 9 12 15 6"></polyline>
         </svg>
       </button>
-      <div class="thread-info">
-        <div class="thread-name" id="threadName">Chat</div>
-        <div class="thread-status" id="threadStatus">Online</div>
-      </div>
+      <button class="thread-identity" id="openThreadInfoBtn" type="button">
+        <div class="avatar-circle sm" id="threadAvatar">R</div>
+        <div class="thread-info">
+          <div class="thread-name" id="threadName">Chat</div>
+          <div class="thread-status" id="threadStatus">Online</div>
+        </div>
+      </button>
     </div>
+
     <div class="thread-messages" id="threadMessages"></div>
+
+    <!-- Emoji Popover -->
+    <div class="emoji-popover hidden" id="emojiPopover" role="region" aria-label="Emoji picker"></div>
+
+    <!-- Pending Attachment Strip -->
+    <div class="attachment-preview hidden" id="attachmentPreview"></div>
+
     <form class="thread-composer" id="messageForm">
-      <input type="text" id="messageInput" placeholder="Message..." autocomplete="off" />
-      <button type="submit" class="send-btn">Send</button>
+      <button type="button" class="glass-action-btn" id="emojiBtn" aria-label="Emojis">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9.5"></circle>
+          <circle cx="9" cy="10" r="1.2" fill="currentColor" stroke="none"></circle>
+          <circle cx="15" cy="10" r="1.2" fill="currentColor" stroke="none"></circle>
+          <path d="M8.5 14.5c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"></path>
+        </svg>
+      </button>
+
+      <button type="button" class="glass-action-btn" id="attachBtn" aria-label="Attach file">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21.44 11.05l-8.49 8.49a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+        </svg>
+      </button>
+      <input type="file" id="fileAttachInput" hidden />
+
+      <div class="composer-input-wrap">
+        <input type="text" id="messageInput" placeholder="Message..." autocomplete="off" />
+        <span class="rec-indicator hidden" id="recIndicator">Recording…</span>
+      </div>
+
+      <button type="button" class="glass-action-btn" id="voiceBtn" aria-label="Record voice note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+          <path d="M5 11a7 7 0 0 0 14 0"></path>
+          <line x1="12" y1="18" x2="12" y2="21"></line>
+        </svg>
+      </button>
+
+      <button type="submit" class="glass-send-btn" id="sendBtn" aria-label="Send message">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="12" x2="19" y2="12"></line>
+          <polyline points="13 6 19 12 13 18"></polyline>
+        </svg>
+      </button>
     </form>
   </div>
 
-  <div class="toast" id="toast"></div>
-<script type="module" src="app.js"></script>
+  <!-- Full-Screen DM / Group Info Page -->
+  <section class="fullpage info-page" id="threadInfoPage" aria-label="Chat Info">
+    <div class="fullpage-header">
+      <button class="icon-btn" id="closeThreadInfoBtn" aria-label="Back" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+      </button>
+      <h2 id="infoPageTitle">Info</h2>
+      <div class="spacer"></div>
+    </div>
+    <div class="fullpage-body" id="threadInfoBody"></div>
+  </section>
 
+  <div class="toast" id="toast"></div>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
