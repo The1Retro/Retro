@@ -198,12 +198,16 @@ async function uploadAvatarToSupabase(userId, dataUrl) {
 async function upsertProfileRow(user, overrides = {}) {
   if (!user?.id) return;
   const meta = user.user_metadata || {};
+  const resolvedName = overrides.name || meta.name || user.email?.split("@")[0] || "User";
   const payload = {
     id: user.id,
     chat_code: (overrides.chat_code || meta.chat_code || state.profile.code || generateChatCode()).toUpperCase(),
-    name: overrides.name || meta.name || user.email?.split("@")[0] || "User",
-    display_name: overrides.name || meta.name || user.email?.split("@")[0] || "User",
-    avatar_url: overrides.avatar_url !== undefined ? overrides.avatar_url : meta.avatar_url || state.profile.avatar || "",
+    name: resolvedName,
+    display_name: resolvedName,
+    avatar_url:
+      overrides.avatar_url !== undefined
+        ? overrides.avatar_url
+        : meta.avatar_url || state.profile.avatar || "",
     dob: meta.dob || null,
   };
   const { error } = await supabase.from("profiles").upsert(payload, { onConflict: "id" });
@@ -212,7 +216,6 @@ async function upsertProfileRow(user, overrides = {}) {
     showToast(`Profile save error: ${error.message}`);
   }
 }
-
 
 // ---------------- GLOBAL ONLINE PRESENCE & TYPING ----------------
 function initGlobalPresence() {
@@ -1285,13 +1288,12 @@ async function syncProfileFromUser(user) {
     .maybeSingle();
 
   const name = dbProfile?.name || meta.name || email.split("@")[0] || "User";
-  const code = dbProfile?.chat_code || meta.chat_code || localStorage.getItem("retro_code") || generateChatCode();
+  const code = dbProfile?.chat_code || meta.chat_code || generateChatCode();
 
   let avatar =
     dbProfile?.avatar_url ||
     meta.avatar_url ||
     localStorage.getItem(`retro_avatar_${email}`) ||
-    localStorage.getItem("retro_avatar") ||
     signupAvatarDataUrl ||
     "";
 
@@ -1530,6 +1532,9 @@ async function initAuthGate() {
 
   $("logoutBtn")?.addEventListener("click", async () => {
     await supabase.auth.signOut();
+    ["retro_name", "retro_code", "retro_avatar", "retro_dms_v1", "retro_messages_v1"].forEach((k) =>
+      localStorage.removeItem(k)
+    );
     dmStore.unsubscribeThread();
     groupStore.unsubscribeGroup();
     unsubscribeThreadPresence();
@@ -1539,6 +1544,10 @@ async function initAuthGate() {
     }
     onlineCodes.clear();
     pendingUser = null;
+    state.profile.id = "";
+    state.profile.name = "User";
+    state.profile.code = "RTR-0000";
+    state.profile.avatar = "";
     $("profilePage").classList.remove("open");
     $("threadOverlay").classList.remove("open");
     $("authGate").classList.add("open");
