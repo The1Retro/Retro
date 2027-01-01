@@ -4,7 +4,12 @@ const dmStore = createDmStore();
 
 const GROUPS_STORAGE_KEY = "retro_groups_v1";
 const BLOCKED_STORAGE_KEY = "retro_blocked_v1";
+const AUTH_USERS_KEY = "retro_auth_users_v1";
+const AUTH_SESSION_KEY = "retro_auth_session_v1";
 const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶"];
+
+let signupAvatarDataUrl = "";
+let pendingSession = null;
 
 function loadJson(key, fallback) {
   try {
@@ -727,6 +732,16 @@ $("saveNameBtn").addEventListener("click", () => {
   if (!newName) return;
   state.profile.name = newName;
   localStorage.setItem("retro_name", newName);
+  const session = loadJson(AUTH_SESSION_KEY, null);
+  if (session?.email) {
+    session.name = newName;
+    saveJson(AUTH_SESSION_KEY, session);
+    const users = loadJson(AUTH_USERS_KEY, {});
+    if (users[session.email]) {
+      users[session.email].name = newName;
+      saveJson(AUTH_USERS_KEY, users);
+    }
+  }
   renderProfile();
   setNameEditMode(false);
   showToast("Name updated");
@@ -746,6 +761,10 @@ $("avatarUpload").addEventListener("change", (e) => {
   reader.onload = () => {
     state.profile.avatar = reader.result;
     localStorage.setItem("retro_avatar", reader.result);
+    const session = loadJson(AUTH_SESSION_KEY, null);
+    if (session?.email) {
+      localStorage.setItem(`retro_avatar_${session.email}`, reader.result);
+    }
     renderProfile();
     showToast("Photo updated");
   };
@@ -756,6 +775,182 @@ document.querySelectorAll(".theme-chip").forEach((chip) => {
   chip.addEventListener("click", () => applyTheme(chip.dataset.setTheme));
 });
 
-applyTheme(state.profile.theme);
-renderProfile();
-renderLists();
+// Auth Gate
+function generateChatCode() {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `RTR-${num}`;
+}
+
+function showAuthView(view) {
+  const isTabView = view === "login" || view === "signup";
+  $("authTabs").classList.toggle("hidden", !isTabView);
+  $("loginForm").classList.toggle("hidden", view !== "login");
+  $("signupForm").classList.toggle("hidden", view !== "signup");
+  $("forgotForm").classList.toggle("hidden", view !== "forgot");
+  $("codeRevealView").classList.toggle("hidden", view !== "reveal");
+
+  if (isTabView) {
+    document.querySelectorAll(".auth-tab").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.authTab === view);
+    });
+    $("authSub").textContent = "Sign up or log in to enter.";
+  } else if (view === "forgot") {
+    $("authSub").textContent = "Reset your account password.";
+  } else if (view === "reveal") {
+    $("authSub").textContent = "Account created!";
+  }
+}
+
+function syncProfileFromSession(session) {
+  state.profile.name = session.name;
+  state.profile.code = session.code;
+  state.profile.avatar = localStorage.getItem(`retro_avatar_${session.email}`) || "";
+  localStorage.setItem("retro_name", session.name);
+  localStorage.setItem("retro_code", session.code);
+  if (state.profile.avatar) {
+    localStorage.setItem("retro_avatar", state.profile.avatar);
+  }
+}
+
+function enterApp(session) {
+  syncProfileFromSession(session);
+  applyTheme(state.profile.theme);
+  renderProfile();
+  renderLists();
+  $("authGate").classList.remove("open");
+}
+
+function initAuthGate() {
+  document.querySelectorAll(".auth-tab").forEach((btn) => {
+    btn.addEventListener("click", () => showAuthView(btn.dataset.authTab));
+  });
+
+  $("openForgotBtn").addEventListener("click", () => showAuthView("forgot"));
+  $("backToLoginBtn").addEventListener("click", () => showAuthView("login"));
+
+  $("signupAvatarInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      signupAvatarDataUrl = reader.result;
+      $("signupAvatarPreview").src = signupAvatarDataUrl;
+      $("signupAvatarPreview").classList.add("show");
+      $("signupAvatarFallback").style.display = "none";
+    };
+    reader.readAsDataURL(file);
+  });
+
+  $("signupForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = $("signupName").value.trim();
+    const email = $("signupEmail").value.trim().toLowerCase();
+    const age = Number($("signupAge").value);
+    const password = $("signupPassword").value;
+
+    if (!name || !email || password.length < 6) return;
+    if (!Number.isFinite(age) || age < 16) {
+      showToast("You must be 16 or older to join RETRO");
+      return;
+    }
+
+    const users = loadJson(AUTH_USERS_KEY, {});
+    if (users[email]) {
+      showToast("Email already registered — log in");
+      showAuthView("login");
+      $("loginEmail").value = email;
+      return;
+    }
+
+    const code = generateChatCode();
+    users[email] = { name, email, age, password, code };
+    saveJson(AUTH_USERS_KEY, users);
+
+    if (signupAvatarDataUrl) {
+      localStorage.setItem(`retro_avatar_${email}`, signupAvatarDataUrl);
+    }
+
+    pendingSession = { name, email, code };
+    saveJson(AUTH_SESSION_KEY, pendingSession);
+
+    $("revealWelcome").textContent = `Welcome, ${name}!`;
+    $("revealCodeText").textContent = code;
+    if (signupAvatarDataUrl) {
+      $("revealAvatarPreview").src = signupAvatarDataUrl;
+      $("revealAvatarPreview").classList.add("show");
+      $("revealAvatarFallback").style.display = "none";
+    } else {
+      $("revealAvatarPreview").classList.remove("show");
+      $("revealAvatarFallback").style.display = "grid";
+      $("revealAvatarFallback").textContent = name.charAt(0).toUpperCase();
+    }
+    showAuthView("reveal");
+  });
+
+  $("revealCopyBtn").addEventListener("click", async () => {
+    const code = $("revealCodeText").textContent;
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {}
+    showToast("Chat code copied");
+  });
+
+  $("enterRetroBtn").addEventListener("click", () => {
+    if (pendingSession) enterApp(pendingSession);
+  });
+
+  $("loginForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const email = $("loginEmail").value.trim().toLowerCase();
+    const password = $("loginPassword").value;
+    const users = loadJson(AUTH_USERS_KEY, {});
+    const user = users[email];
+
+    if (!user || user.password !== password) {
+      showToast("Invalid email or password");
+      return;
+    }
+
+    const session = { name: user.name, email: user.email, code: user.code };
+    saveJson(AUTH_SESSION_KEY, session);
+    enterApp(session);
+  });
+
+  $("forgotForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const email = $("forgotEmail").value.trim().toLowerCase();
+    const newPassword = $("forgotNewPassword").value;
+    const users = loadJson(AUTH_USERS_KEY, {});
+
+    if (!users[email]) {
+      showToast("No account found for that email");
+      return;
+    }
+    users[email].password = newPassword;
+    saveJson(AUTH_USERS_KEY, users);
+    showToast("Password updated — log in");
+    $("loginEmail").value = email;
+    $("forgotForm").reset();
+    showAuthView("login");
+  });
+
+  $("logoutBtn")?.addEventListener("click", () => {
+    localStorage.removeItem(AUTH_SESSION_KEY);
+    $("profilePage").classList.remove("open");
+    $("threadOverlay").classList.remove("open");
+    $("authGate").classList.add("open");
+    showAuthView("login");
+    showToast("Logged out");
+  });
+
+  const existingSession = loadJson(AUTH_SESSION_KEY, null);
+  if (existingSession?.email) {
+    enterApp(existingSession);
+  } else {
+    applyTheme(state.profile.theme);
+    $("authGate").classList.add("open");
+    showAuthView("login");
+  }
+}
+
+initAuthGate();
