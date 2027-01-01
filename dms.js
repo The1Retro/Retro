@@ -67,6 +67,10 @@ export function createDmStore() {
     return messagesByThread[threadId] || [];
   }
 
+  function getTotalUnread() {
+    return threads.reduce((sum, t) => sum + (t.unreadCount || 0), 0);
+  }
+
   function openOrCreateDm({ code, name, avatar = "", online = false }) {
     const normalizedCode = code.trim().toUpperCase();
     const threadId = `dm_${normalizedCode}`;
@@ -80,6 +84,7 @@ export function createDmStore() {
         avatar,
         online,
         lastMessage: "",
+        unreadCount: 0,
         updatedAt: Date.now(),
       };
       threads.unshift(thread);
@@ -98,6 +103,7 @@ export function createDmStore() {
     const thread = threads.find((t) => t.id === threadId);
     if (thread) {
       thread.lastMessage = "";
+      thread.unreadCount = 0;
       thread.updatedAt = Date.now();
     }
     persist();
@@ -115,10 +121,17 @@ export function createDmStore() {
     if (error || !data) return;
 
     const peerCodes = new Set();
+    const unreadMap = new Map();
+
     data.forEach((row) => {
       const peer = row.sender_code === myCode ? row.receiver_code : row.sender_code;
       if (!peer) return;
       peerCodes.add(peer);
+
+      if (row.receiver_code === myCode && !row.read_at) {
+        unreadMap.set(row.sender_code, (unreadMap.get(row.sender_code) || 0) + 1);
+      }
+
       const threadId = `dm_${peer}`;
       let t = threads.find((x) => x.id === threadId);
       const ts = new Date(row.created_at).getTime();
@@ -130,6 +143,7 @@ export function createDmStore() {
           avatar: "",
           online: false,
           lastMessage: row.text || "",
+          unreadCount: 0,
           updatedAt: ts,
         };
         threads.push(t);
@@ -137,6 +151,10 @@ export function createDmStore() {
         t.lastMessage = row.text || "";
         t.updatedAt = ts;
       }
+    });
+
+    threads.forEach((t) => {
+      t.unreadCount = unreadMap.get(t.peerCode) || 0;
     });
 
     if (peerCodes.size > 0) {
@@ -192,6 +210,9 @@ export function createDmStore() {
     const roomId = makeRoomId(myCode, thread.peerCode);
     const nowIso = new Date().toISOString();
 
+    thread.unreadCount = 0;
+    persist();
+
     await supabase
       .from("dm_messages")
       .update({ read_at: nowIso })
@@ -243,6 +264,18 @@ export function createDmStore() {
       msg.id = inserted.id;
       persist();
     }
+
+    // Trigger closed-app push notification via Supabase Edge Function
+    supabase.functions
+      .invoke("send-push", {
+        body: {
+          recipient_code: thread.peerCode.toUpperCase(),
+          title: "New message on RETRO",
+          body: clean || attachment?.name || "Sent a media file",
+          url: "./",
+        },
+      })
+      .catch(() => {});
 
     return msg;
   }
@@ -310,6 +343,7 @@ export function createDmStore() {
     setMyCode,
     listThreads,
     getMessages,
+    getTotalUnread,
     openOrCreateDm,
     clearThread,
     syncThreadsFromSupabase,
