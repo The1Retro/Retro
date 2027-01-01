@@ -68,7 +68,6 @@ export function createGroupStore() {
   async function syncGroups() {
     if (!myCode) return listGroups();
 
-    // 1. Fetch all groups where I'm a member
     const { data: memberships, error: memErr } = await supabase
       .from("group_members")
       .select("group_id")
@@ -83,7 +82,6 @@ export function createGroupStore() {
       return [];
     }
 
-    // 2. Fetch group rows
     const { data: groupRows, error: grpErr } = await supabase
       .from("groups")
       .select("*")
@@ -92,13 +90,11 @@ export function createGroupStore() {
 
     if (grpErr || !groupRows) return listGroups();
 
-    // 3. Fetch all members for those groups
     const { data: allMembers } = await supabase
       .from("group_members")
       .select("group_id, member_code, member_name, role")
       .in("group_id", groupIds);
 
-    // 4. Fetch latest message preview per group
     const { data: recentMsgs } = await supabase
       .from("group_messages")
       .select("*")
@@ -143,10 +139,9 @@ export function createGroupStore() {
     return listGroups();
   }
 
-  async function createGroup({ name, extraCodes = [] }) {
+  async function createGroup({ name, avatarDataUrl = "", avatarMimeType = "image/jpeg", extraCodes = [] }) {
     if (!myUserId || !myCode || !name) return null;
 
-    // 1. Insert group
     const { data: created, error: grpErr } = await supabase
       .from("groups")
       .insert({
@@ -160,7 +155,14 @@ export function createGroupStore() {
 
     if (grpErr || !created) return null;
 
-    // 2. Resolve extra member names from profiles
+    let avatarUrl = "";
+    if (avatarDataUrl) {
+      avatarUrl = await uploadGroupFile(`groups/${created.id}`, "avatar.jpg", avatarDataUrl, avatarMimeType);
+      if (avatarUrl) {
+        await supabase.from("groups").update({ avatar_url: avatarUrl }).eq("id", created.id);
+      }
+    }
+
     const uniqueCodes = [...new Set(extraCodes.map((c) => c.trim().toUpperCase()).filter((c) => c && c !== myCode))];
     let extraProfiles = [];
     if (uniqueCodes.length > 0) {
@@ -189,7 +191,7 @@ export function createGroupStore() {
     const newGroup = {
       id: created.id,
       name: created.name,
-      avatar: "",
+      avatar: avatarUrl,
       adminCode: myCode,
       createdBy: myUserId,
       members: memberRows.map((m) => ({ code: m.member_code, name: m.member_name, role: m.role })),
