@@ -133,10 +133,15 @@ async function uploadAvatarToSupabase(userId, dataUrl) {
     const { error } = await supabase.storage
       .from("retro-media")
       .upload(path, blob, { upsert: true, contentType: blob.type || "image/jpeg" });
-    if (error) return "";
+    if (error) {
+      console.error("Avatar upload failed:", error.message);
+      showToast(`Upload error: ${error.message}`);
+      return "";
+    }
     const { data } = supabase.storage.from("retro-media").getPublicUrl(path);
     return data?.publicUrl ? `${data.publicUrl}?t=${Date.now()}` : "";
-  } catch {
+  } catch (err) {
+    console.error("Avatar upload exception:", err);
     return "";
   }
 }
@@ -954,6 +959,10 @@ $("avatarUpload").addEventListener("change", (e) => {
   reader.onload = async () => {
     const dataUrl = reader.result;
     state.profile.avatar = dataUrl;
+    safeSetStorage("retro_avatar", dataUrl);
+    if (pendingUser?.email) {
+      safeSetStorage(`retro_avatar_${pendingUser.email.toLowerCase()}`, dataUrl);
+    }
     renderProfile();
 
     if (pendingUser?.id) {
@@ -1019,16 +1028,26 @@ function showAuthView(view) {
 async function syncProfileFromUser(user) {
   const meta = user.user_metadata || {};
   const email = (user.email || "").toLowerCase();
-  const name = meta.name || email.split("@")[0] || "User";
-  const code = meta.chat_code || localStorage.getItem("retro_code") || generateChatCode();
+
+  // Pull the latest saved profile row from Supabase first
+  const { data: dbProfile } = await supabase
+    .from("profiles")
+    .select("name, chat_code, avatar_url")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const name = dbProfile?.name || meta.name || email.split("@")[0] || "User";
+  const code = dbProfile?.chat_code || meta.chat_code || localStorage.getItem("retro_code") || generateChatCode();
 
   let avatar =
+    dbProfile?.avatar_url ||
     meta.avatar_url ||
     localStorage.getItem(`retro_avatar_${email}`) ||
+    localStorage.getItem("retro_avatar") ||
     signupAvatarDataUrl ||
     "";
 
-  if (avatar && avatar.startsWith("data:") && !meta.avatar_url) {
+  if (avatar && avatar.startsWith("data:") && !dbProfile?.avatar_url) {
     const publicUrl = await uploadAvatarToSupabase(user.id, avatar);
     if (publicUrl) {
       avatar = publicUrl;
@@ -1294,3 +1313,9 @@ async function initAuthGate() {
 }
 
 initAuthGate();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch((err) => console.warn("SW error:", err));
+  });
+}
