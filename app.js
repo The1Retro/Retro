@@ -21,13 +21,22 @@ function loadJson(key, fallback) {
 }
 
 function saveJson(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+function safeSetStorage(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
 }
 
 const state = {
   profile: {
-    name: localStorage.getItem("retro_name") || "Mustapha",
-    code: localStorage.getItem("retro_code") || "RTR-7392",
+    id: "",
+    name: localStorage.getItem("retro_name") || "User",
+    code: localStorage.getItem("retro_code") || "RTR-0000",
     avatar: localStorage.getItem("retro_avatar") || "",
     theme: localStorage.getItem("retro_theme") || "white",
   },
@@ -37,13 +46,11 @@ const state = {
       id: "g1",
       name: "Campus Squad",
       avatar: "",
-      adminCode: localStorage.getItem("retro_code") || "RTR-7392",
+      adminCode: localStorage.getItem("retro_code") || "RTR-0000",
       members: [
-        { code: localStorage.getItem("retro_code") || "RTR-7392", name: "Mustapha" },
-        { code: "RTR-4821", name: "Mercy" },
-        { code: "RTR-9053", name: "Daniel" },
+        { code: localStorage.getItem("retro_code") || "RTR-0000", name: localStorage.getItem("retro_name") || "You" },
       ],
-      messages: [{ senderCode: "RTR-4821", senderName: "Mercy", text: "Who's pulling up?" }],
+      messages: [],
     },
   ]),
   calls: [
@@ -56,10 +63,6 @@ const state = {
     { title: "Trivia", desc: "5-round sprint" },
     { title: "Rock Paper Scissors", desc: "Best of 3" },
   ],
-  codeDirectory: {
-    "RTR-4821": { name: "Mercy", online: true },
-    "RTR-9053": { name: "Daniel", online: false },
-  },
   activeThread: null,
   pendingAttachment: null,
   recorder: null,
@@ -96,7 +99,7 @@ function formatTime(ts) {
 }
 
 function escapeHtml(str = "") {
-  return str
+  return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -129,10 +132,40 @@ function getRedirectUrl() {
   return `${window.location.origin}${window.location.pathname}`;
 }
 
+async function uploadAvatarToSupabase(userId, dataUrl) {
+  if (!userId || !dataUrl) return "";
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const path = `avatars/${userId}.jpg`;
+    const { error } = await supabase.storage
+      .from("retro-media")
+      .upload(path, blob, { upsert: true, contentType: blob.type || "image/jpeg" });
+    if (error) return "";
+    const { data } = supabase.storage.from("retro-media").getPublicUrl(path);
+    return data?.publicUrl ? `${data.publicUrl}?t=${Date.now()}` : "";
+  } catch {
+    return "";
+  }
+}
+
+async function upsertProfileRow(user, overrides = {}) {
+  if (!user?.id) return;
+  const meta = user.user_metadata || {};
+  const payload = {
+    id: user.id,
+    chat_code: (overrides.chat_code || meta.chat_code || state.profile.code || generateChatCode()).toUpperCase(),
+    name: overrides.name || meta.name || user.email?.split("@")[0] || "User",
+    avatar_url: overrides.avatar_url !== undefined ? overrides.avatar_url : meta.avatar_url || state.profile.avatar || "",
+    dob: meta.dob || null,
+  };
+  await supabase.from("profiles").upsert(payload, { onConflict: "id" });
+}
+
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
   state.profile.theme = theme;
-  localStorage.setItem("retro_theme", theme);
+  safeSetStorage("retro_theme", theme);
   document.querySelectorAll(".theme-chip").forEach((chip) => {
     chip.classList.toggle("active", chip.dataset.setTheme === theme);
   });
@@ -149,7 +182,7 @@ function setNameEditMode(editing) {
 
 function renderAvatarEl(el, name, avatar) {
   if (avatar) {
-    el.innerHTML = `<img src="${avatar}" alt="${escapeHtml(name)}" />`;
+    el.innerHTML = `<img src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" />`;
   } else {
     el.textContent = (name || "R").charAt(0).toUpperCase();
   }
@@ -183,9 +216,12 @@ function renderDms() {
     .map((dm) => {
       const blocked = state.blockedCodes.includes(dm.peerCode);
       const sub = blocked ? "Blocked" : dm.lastMessage || "Say hi...";
+      const avatarHtml = dm.avatar
+        ? `<img src="${escapeHtml(dm.avatar)}" alt="${escapeHtml(dm.name)}" />`
+        : escapeHtml(dm.name.charAt(0).toUpperCase());
       return `
-      <div class="card-row" data-open-dm="${dm.id}">
-        <div class="avatar-circle">${escapeHtml(dm.name.charAt(0).toUpperCase())}</div>
+      <div class="card-row" data-open-dm="${escapeHtml(dm.id)}">
+        <div class="avatar-circle">${avatarHtml}</div>
         <div class="row-meta">
           <div class="row-title">${escapeHtml(dm.name)}</div>
           <div class="row-sub">${escapeHtml(sub)}</div>
@@ -214,10 +250,10 @@ function renderGroups() {
       const lastMsg = g.messages[g.messages.length - 1];
       const preview = lastMsg ? lastMsg.text || (lastMsg.attachment ? lastMsg.attachment.name : "Media") : "No messages yet";
       const avatarHtml = g.avatar
-        ? `<img src="${g.avatar}" alt="${escapeHtml(g.name)}" />`
+        ? `<img src="${escapeHtml(g.avatar)}" alt="${escapeHtml(g.name)}" />`
         : escapeHtml(g.name.charAt(0).toUpperCase());
       return `
-      <div class="card-row" data-open-group="${g.id}">
+      <div class="card-row" data-open-group="${escapeHtml(g.id)}">
         <div class="avatar-circle">${avatarHtml}</div>
         <div class="row-meta">
           <div class="row-title">${escapeHtml(g.name)}</div>
@@ -269,14 +305,17 @@ function renderLists() {
   });
 }
 
-function openDmThread(thread) {
+async function openDmThread(thread) {
   state.activeThread = { kind: "dm", id: thread.id, peerCode: thread.peerCode };
-  renderAvatarEl($("threadAvatar"), thread.name, "");
+  renderAvatarEl($("threadAvatar"), thread.name, thread.avatar || "");
   $("threadName").textContent = thread.name;
   const blocked = state.blockedCodes.includes(thread.peerCode);
-  $("threadStatus").textContent = blocked ? "Blocked" : thread.online ? "Online" : thread.peerCode;
-  renderMessages();
+  $("threadStatus").textContent = blocked ? "Blocked" : thread.peerCode;
   $("threadOverlay").classList.add("open");
+
+  renderMessages();
+  await dmStore.loadMessages(thread.id);
+  renderMessages();
 
   dmStore.subscribeThread(thread.id, () => {
     renderMessages();
@@ -296,13 +335,15 @@ function openGroupThread(group) {
 
 function renderAttachmentHtml(att) {
   if (!att) return "";
+  const url = att.url || att.dataUrl || "";
+  if (!url) return "";
   if (att.kind === "audio") {
-    return `<audio class="msg-audio" controls src="${att.dataUrl}"></audio>`;
+    return `<audio class="msg-audio" controls src="${escapeHtml(url)}"></audio>`;
   }
   if (att.kind === "image") {
-    return `<img class="msg-img" src="${att.dataUrl}" alt="${escapeHtml(att.name || "image")}" />`;
+    return `<img class="msg-img" src="${escapeHtml(url)}" alt="${escapeHtml(att.name || "image")}" />`;
   }
-  return `<a class="msg-file" href="${att.dataUrl}" download="${escapeHtml(att.name || "file")}">${escapeHtml(att.name || "Attachment")}</a>`;
+  return `<a class="msg-file" href="${escapeHtml(url)}" target="_blank" rel="noopener" download="${escapeHtml(att.name || "file")}">${escapeHtml(att.name || "Attachment")}</a>`;
 }
 
 function renderMessages() {
@@ -363,6 +404,7 @@ $("fileAttachInput").addEventListener("change", (e) => {
       kind: isImage ? "image" : "file",
       name: file.name,
       dataUrl: reader.result,
+      mimeType: file.type,
     };
     $("attachmentPreview").innerHTML = `
       <span>Attached: <strong>${escapeHtml(file.name)}</strong></span>
@@ -402,7 +444,7 @@ $("voiceBtn").addEventListener("click", async () => {
       const blob = new Blob(state.recordChunks, { type: "audio/webm" });
       const reader = new FileReader();
       reader.onload = () => {
-        state.pendingAttachment = { kind: "audio", name: "Voice note", dataUrl: reader.result };
+        state.pendingAttachment = { kind: "audio", name: "Voice note", dataUrl: reader.result, mimeType: "audio/webm" };
         $("attachmentPreview").innerHTML = `
           <span>Voice note ready</span>
           <button type="button" class="pill-btn" id="clearAttBtn">Remove</button>`;
@@ -472,9 +514,13 @@ $("openThreadInfoBtn").addEventListener("click", () => {
     if (!dm) return;
     const isBlocked = state.blockedCodes.includes(dm.peerCode);
     $("infoPageTitle").textContent = "Contact Info";
+    const avatarHtml = dm.avatar
+      ? `<img src="${escapeHtml(dm.avatar)}" alt="${escapeHtml(dm.name)}" class="profile-avatar show" />`
+      : `<div class="profile-avatar-fallback">${escapeHtml(dm.name.charAt(0).toUpperCase())}</div>`;
+
     $("threadInfoBody").innerHTML = `
       <div class="profile-avatar-wrap">
-        <div class="profile-avatar-fallback">${escapeHtml(dm.name.charAt(0).toUpperCase())}</div>
+        ${avatarHtml}
         <h3>${escapeHtml(dm.name)}</h3>
         <span class="code-text">${escapeHtml(dm.peerCode)}</span>
       </div>
@@ -517,7 +563,7 @@ function renderGroupInfoPage(groupId) {
 
   $("infoPageTitle").textContent = "Group Info";
   const avatarHtml = group.avatar
-    ? `<img src="${group.avatar}" alt="${escapeHtml(group.name)}" class="profile-avatar show" />`
+    ? `<img src="${escapeHtml(group.avatar)}" alt="${escapeHtml(group.name)}" class="profile-avatar show" />`
     : `<div class="profile-avatar-fallback">${escapeHtml(group.name.charAt(0).toUpperCase())}</div>`;
 
   const membersHtml = group.members
@@ -603,15 +649,19 @@ function renderGroupInfoPage(groupId) {
       showToast("Group renamed");
     });
 
-    $("addMemberBtn").addEventListener("click", () => {
+    $("addMemberBtn").addEventListener("click", async () => {
       const code = $("addMemberCodeInput").value.trim().toUpperCase();
       if (!code) return;
       if (group.members.some((m) => m.code === code)) {
         showToast("Already in group");
         return;
       }
-      const known = state.codeDirectory[code];
-      group.members.push({ code, name: known ? known.name : code });
+      const { data: found } = await supabase
+        .from("profiles")
+        .select("chat_code, name")
+        .eq("chat_code", code)
+        .maybeSingle();
+      group.members.push({ code, name: found?.name || code });
       saveJson(GROUPS_STORAGE_KEY, state.groups);
       $("threadStatus").textContent = `${group.members.length} members`;
       renderGroups();
@@ -660,8 +710,7 @@ $("createGroupSubmitBtn").addEventListener("click", () => {
   const members = [{ code: state.profile.code, name: state.profile.name }];
   extraCodes.forEach((code) => {
     if (!members.some((m) => m.code === code)) {
-      const known = state.codeDirectory[code];
-      members.push({ code, name: known ? known.name : code });
+      members.push({ code, name: code });
     }
   });
 
@@ -718,28 +767,59 @@ document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
   });
 });
 
-$("lookupCodeBtn").addEventListener("click", () => {
+// REAL Supabase Chat Code Search
+$("lookupCodeBtn").addEventListener("click", async () => {
   const code = $("chatCodeInput").value.trim().toUpperCase();
   const result = $("searchResult");
-  const user = state.codeDirectory[code];
-  if (!user) {
-    result.innerHTML = `<p class="modal-sub">No user found for <strong>${escapeHtml(code || "that code")}</strong>.</p>`;
+  if (!code) {
+    result.innerHTML = `<p class="modal-sub">Enter a Chat Code first.</p>`;
     return;
   }
+  if (code === state.profile.code) {
+    result.innerHTML = `<p class="modal-sub">That's your own Chat Code.</p>`;
+    return;
+  }
+
+  result.innerHTML = `<p class="modal-sub">Searching...</p>`;
+  const { data: user, error } = await supabase
+    .from("profiles")
+    .select("id, chat_code, name, avatar_url")
+    .eq("chat_code", code)
+    .maybeSingle();
+
+  if (error) {
+    result.innerHTML = `<p class="modal-sub">Search error: ${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  if (!user) {
+    result.innerHTML = `<p class="modal-sub">No user found for <strong>${escapeHtml(code)}</strong>.</p>`;
+    return;
+  }
+
+  const avatarHtml = user.avatar_url
+    ? `<img src="${escapeHtml(user.avatar_url)}" alt="${escapeHtml(user.name)}" />`
+    : escapeHtml((user.name || "R").charAt(0).toUpperCase());
+
   result.innerHTML = `
     <div class="card-row">
-      <div class="avatar-circle">${escapeHtml(user.name.charAt(0))}</div>
+      <div class="avatar-circle">${avatarHtml}</div>
       <div class="row-meta">
         <div class="row-title">${escapeHtml(user.name)}</div>
-        <div class="row-sub">${escapeHtml(code)}</div>
+        <div class="row-sub">${escapeHtml(user.chat_code)}</div>
       </div>
       <button class="primary-btn" id="startDmFromCode" type="button">Message</button>
     </div>`;
-  $("startDmFromCode").addEventListener("click", () => {
-    const thread = dmStore.openOrCreateDm({ code, name: user.name, online: user.online });
+
+  $("startDmFromCode").addEventListener("click", async () => {
+    const thread = dmStore.openOrCreateDm({
+      code: user.chat_code,
+      name: user.name,
+      avatar: user.avatar_url || "",
+      online: false,
+    });
     $("searchModal").classList.remove("open");
     renderDms();
-    openDmThread(thread);
+    await openDmThread(thread);
   });
 });
 
@@ -751,8 +831,11 @@ $("saveNameBtn").addEventListener("click", async () => {
   const newName = $("displayNameInput").value.trim();
   if (!newName) return;
   state.profile.name = newName;
-  localStorage.setItem("retro_name", newName);
-  await supabase.auth.updateUser({ data: { name: newName } });
+  safeSetStorage("retro_name", newName);
+  if (pendingUser) {
+    await supabase.auth.updateUser({ data: { name: newName } });
+    await upsertProfileRow(pendingUser, { name: newName });
+  }
   renderProfile();
   setNameEditMode(false);
   showToast("Name updated");
@@ -769,13 +852,22 @@ $("avatarUpload").addEventListener("change", (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = () => {
-    state.profile.avatar = reader.result;
-    localStorage.setItem("retro_avatar", reader.result);
-    if (pendingUser?.email) {
-      localStorage.setItem(`retro_avatar_${pendingUser.email}`, reader.result);
-    }
+  reader.onload = async () => {
+    const dataUrl = reader.result;
+    state.profile.avatar = dataUrl;
     renderProfile();
+
+    if (pendingUser?.id) {
+      const publicUrl = await uploadAvatarToSupabase(pendingUser.id, dataUrl);
+      if (publicUrl) {
+        state.profile.avatar = publicUrl;
+        safeSetStorage("retro_avatar", publicUrl);
+        safeSetStorage(`retro_avatar_${(pendingUser.email || "").toLowerCase()}`, publicUrl);
+        await supabase.auth.updateUser({ data: { avatar_url: publicUrl } });
+        await upsertProfileRow(pendingUser, { avatar_url: publicUrl });
+        renderProfile();
+      }
+    }
     showToast("Photo updated");
   };
   reader.readAsDataURL(file);
@@ -825,71 +917,83 @@ function showAuthView(view) {
   }
 }
 
-function syncProfileFromUser(user) {
+async function syncProfileFromUser(user) {
   const meta = user.user_metadata || {};
-  const email = user.email || "";
+  const email = (user.email || "").toLowerCase();
   const name = meta.name || email.split("@")[0] || "User";
   const code = meta.chat_code || localStorage.getItem("retro_code") || generateChatCode();
 
+  let avatar =
+    meta.avatar_url ||
+    localStorage.getItem(`retro_avatar_${email}`) ||
+    signupAvatarDataUrl ||
+    "";
+
+  if (avatar && avatar.startsWith("data:") && !meta.avatar_url) {
+    const publicUrl = await uploadAvatarToSupabase(user.id, avatar);
+    if (publicUrl) {
+      avatar = publicUrl;
+      await supabase.auth.updateUser({ data: { avatar_url: publicUrl } });
+    }
+  }
+
+  state.profile.id = user.id;
   state.profile.name = name;
   state.profile.code = code;
-  state.profile.avatar = localStorage.getItem(`retro_avatar_${email}`) || "";
+  state.profile.avatar = avatar;
 
-  localStorage.setItem("retro_name", name);
-  localStorage.setItem("retro_code", code);
-  if (state.profile.avatar) {
-    localStorage.setItem("retro_avatar", state.profile.avatar);
+  safeSetStorage("retro_name", name);
+  safeSetStorage("retro_code", code);
+  if (avatar) {
+    safeSetStorage("retro_avatar", avatar);
+    safeSetStorage(`retro_avatar_${email}`, avatar);
   }
+
+  dmStore.setMyCode(code);
+  await upsertProfileRow(user, { name, chat_code: code, avatar_url: avatar });
 }
 
-function enterApp(user) {
+async function enterApp(user) {
   pendingUser = user;
-  syncProfileFromUser(user);
+  await syncProfileFromUser(user);
   applyTheme(state.profile.theme);
   renderProfile();
+  await dmStore.syncThreadsFromSupabase();
   renderLists();
   $("authGate").classList.remove("open");
 }
 
-function showRevealScreen(user) {
+async function showRevealScreen(user) {
   pendingUser = user;
-  const meta = user.user_metadata || {};
-  const name = meta.name || user.email?.split("@")[0] || "Friend";
-  const code = meta.chat_code || localStorage.getItem("retro_code") || generateChatCode();
+  await syncProfileFromUser(user);
 
-  localStorage.setItem("retro_code", code);
-  $("revealWelcome").textContent = `Congratulations, ${name}! Your account is created.`;
-  $("revealCodeText").textContent = code;
+  $("revealWelcome").textContent = `Congratulations, ${state.profile.name}! Your account is created.`;
+  $("revealCodeText").textContent = state.profile.code;
 
-  const savedAvatar = localStorage.getItem(`retro_avatar_${user.email}`) || signupAvatarDataUrl;
-  if (savedAvatar) {
-    $("revealAvatarPreview").src = savedAvatar;
+  if (state.profile.avatar) {
+    $("revealAvatarPreview").src = state.profile.avatar;
     $("revealAvatarPreview").classList.add("show");
     $("revealAvatarFallback").style.display = "none";
   } else {
     $("revealAvatarPreview").classList.remove("show");
     $("revealAvatarFallback").style.display = "grid";
-    $("revealAvatarFallback").textContent = name.charAt(0).toUpperCase();
+    $("revealAvatarFallback").textContent = state.profile.name.charAt(0).toUpperCase();
   }
   $("authGate").classList.add("open");
   showAuthView("reveal");
 }
 
 async function initAuthGate() {
-  // Enforce max selectable DOB = today minus 16 years
   const maxDob = new Date();
   maxDob.setFullYear(maxDob.getFullYear() - 16);
   const maxDobStr = `${maxDob.getFullYear()}-${String(maxDob.getMonth() + 1).padStart(2, "0")}-${String(maxDob.getDate()).padStart(2, "0")}`;
   $("signupDob").max = maxDobStr;
 
-  // Immediate live 16+ check when user picks a date
   $("signupDob").addEventListener("change", () => {
     const val = $("signupDob").value;
     const valid = !val || isAtLeast16(val);
     $("dobError").classList.toggle("hidden", valid);
-    if (val && !valid) {
-      showToast("You must be at least 16 years old");
-    }
+    if (val && !valid) showToast("You must be at least 16 years old");
   });
 
   document.querySelectorAll(".auth-tab").forEach((btn) => {
@@ -900,7 +1004,6 @@ async function initAuthGate() {
   $("backToLoginBtn").addEventListener("click", () => showAuthView("login"));
   $("backFromVerifyBtn").addEventListener("click", () => showAuthView("login"));
 
-  // Big clickable + avatar picker
   $("signupAvatarInput").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -914,7 +1017,6 @@ async function initAuthGate() {
     reader.readAsDataURL(file);
   });
 
-  // SIGN UP -> Supabase sends confirmation LINK
   $("signupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = $("signupName").value.trim();
@@ -929,7 +1031,6 @@ async function initAuthGate() {
       return;
     }
     $("dobError").classList.add("hidden");
-
     if (!name || !email || password.length < 6) return;
 
     const btn = $("signupSubmitBtn");
@@ -952,14 +1053,14 @@ async function initAuthGate() {
     }
 
     if (signupAvatarDataUrl) {
-      localStorage.setItem(`retro_avatar_${email}`, signupAvatarDataUrl);
+      safeSetStorage(`retro_avatar_${email}`, signupAvatarDataUrl);
     }
 
     pendingEmail = email;
     if (data.session?.user) {
-      showRevealScreen(data.session.user);
+      await showRevealScreen(data.session.user);
     } else {
-      localStorage.setItem("retro_pending_welcome", "1");
+      safeSetStorage("retro_pending_welcome", "1");
       $("verifySignupText").textContent =
         `We sent a confirmation link to ${email}. Tap it to verify your account and get your permanent Chat Code.`;
       showAuthView("verify");
@@ -989,7 +1090,6 @@ async function initAuthGate() {
     if (pendingUser) enterApp(pendingUser);
   });
 
-  // LOG IN
   $("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = $("loginEmail").value.trim().toLowerCase();
@@ -1004,11 +1104,9 @@ async function initAuthGate() {
       showToast(error.message);
       return;
     }
-
-    enterApp(data.user);
+    await enterApp(data.user);
   });
 
-  // FORGOT PASSWORD (sends reset link)
   $("forgotForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = $("forgotEmail").value.trim().toLowerCase();
@@ -1016,7 +1114,6 @@ async function initAuthGate() {
       showToast("Enter a valid email first");
       return;
     }
-
     const btn = $("sendResetCodeBtn");
     btn.disabled = true;
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -1028,12 +1125,10 @@ async function initAuthGate() {
       showToast(error.message);
       return;
     }
-
     showToast("Password reset link sent to your email");
     showAuthView("login");
   });
 
-  // RESET PASSWORD (after clicking email reset link)
   $("resetPasswordForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const newPassword = $("forgotNewPassword").value;
@@ -1041,7 +1136,6 @@ async function initAuthGate() {
       showToast("Password must be at least 6 characters");
       return;
     }
-
     const btn = $("forgotSubmitBtn");
     btn.disabled = true;
     const { error } = await supabase.auth.updateUser({ password: newPassword });
@@ -1051,17 +1145,16 @@ async function initAuthGate() {
       showToast(error.message);
       return;
     }
-
     $("resetPasswordForm").reset();
     showToast("Password updated");
     const { data } = await supabase.auth.getSession();
-    if (data.session?.user) enterApp(data.session.user);
+    if (data.session?.user) await enterApp(data.session.user);
     else showAuthView("login");
   });
 
-  // LOG OUT
   $("logoutBtn")?.addEventListener("click", async () => {
     await supabase.auth.signOut();
+    dmStore.unsubscribeThread();
     pendingUser = null;
     $("profilePage").classList.remove("open");
     $("threadOverlay").classList.remove("open");
@@ -1070,7 +1163,6 @@ async function initAuthGate() {
     showToast("Logged out");
   });
 
-  // Listen for email link callbacks (confirmation & password recovery)
   supabase.auth.onAuthStateChange((event, session) => {
     if (event === "PASSWORD_RECOVERY") {
       $("authGate").classList.add("open");
@@ -1081,26 +1173,19 @@ async function initAuthGate() {
       const wantsWelcome =
         localStorage.getItem("retro_pending_welcome") === "1" ||
         window.location.hash.includes("type=signup");
-      if (wantsWelcome) {
-        showRevealScreen(session.user);
-      } else {
-        enterApp(session.user);
-      }
+      if (wantsWelcome) showRevealScreen(session.user);
+      else enterApp(session.user);
     }
   });
 
-  // Restore existing Supabase session on load
   applyTheme(state.profile.theme);
   const { data } = await supabase.auth.getSession();
   if (data.session?.user) {
     const wantsWelcome =
       localStorage.getItem("retro_pending_welcome") === "1" ||
       window.location.hash.includes("type=signup");
-    if (wantsWelcome) {
-      showRevealScreen(data.session.user);
-    } else {
-      enterApp(data.session.user);
-    }
+    if (wantsWelcome) await showRevealScreen(data.session.user);
+    else await enterApp(data.session.user);
   } else {
     $("authGate").classList.add("open");
     showAuthView("login");
