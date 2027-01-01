@@ -6,6 +6,7 @@ const dmStore = createDmStore();
 const groupStore = createGroupStore();
 
 const BLOCKED_STORAGE_KEY = "retro_blocked_v1";
+const VAPID_PUBLIC_KEY = "PASTE_YOUR_VAPID_PUBLIC_KEY_HERE";
 const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶", "💋", "😔", "💔"];
 
 let signupAvatarDataUrl = "";
@@ -41,6 +42,13 @@ function safeSetStorage(key, value) {
   try {
     localStorage.setItem(key, value);
   } catch {}
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map((ch) => ch.charCodeAt(0)));
 }
 
 const state = {
@@ -129,6 +137,40 @@ function isAtLeast16(dobStr) {
 
 function getRedirectUrl() {
   return `${window.location.origin}${window.location.pathname}`;
+}
+
+async function registerPushSubscription() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  if (
+    Notification.permission !== "granted" ||
+    !VAPID_PUBLIC_KEY ||
+    VAPID_PUBLIC_KEY.includes("PASTE_")
+  ) {
+    return;
+  }
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      });
+    }
+    const json = sub.toJSON();
+    await supabase.from("push_subscriptions").upsert(
+      {
+        chat_code: state.profile.code.toUpperCase(),
+        endpoint: json.endpoint,
+        p256dh: json.keys.p256dh,
+        auth: json.keys.auth,
+      },
+      { onConflict: "endpoint" }
+    );
+  } catch (err) {
+    console.warn("Push subscribe error:", err);
+  }
 }
 
 async function uploadAvatarToSupabase(userId, dataUrl) {
@@ -323,6 +365,23 @@ function renderAvatarEl(el, name, avatar) {
   }
 }
 
+function updateDockBadges() {
+  const dmUnread = dmStore.getTotalUnread();
+  const grpUnread = groupStore.getTotalUnread();
+
+  const chatBadge = $("dockChatsBadge");
+  if (chatBadge) {
+    chatBadge.textContent = dmUnread > 99 ? "99+" : String(dmUnread);
+    chatBadge.classList.toggle("show", dmUnread > 0);
+  }
+
+  const grpBadge = $("dockGroupsBadge");
+  if (grpBadge) {
+    grpBadge.textContent = grpUnread > 99 ? "99+" : String(grpUnread);
+    grpBadge.classList.toggle("show", grpUnread > 0);
+  }
+}
+
 function renderProfile() {
   $("profileNameText").textContent = state.profile.name;
   $("displayNameInput").value = state.profile.name;
@@ -344,6 +403,7 @@ function renderDms() {
   const threads = dmStore.listThreads();
   if (threads.length === 0) {
     $("dmList").innerHTML = `<p class="page-sub">No DMs yet. Tap the search icon to add someone by Chat Code.</p>`;
+    updateDockBadges();
     return;
   }
 
@@ -365,7 +425,10 @@ function renderDms() {
           <div class="row-title">${escapeHtml(dm.name)}</div>
           <div class="row-sub">${escapeHtml(sub)}</div>
         </div>
-        <div class="row-right">${formatTime(dm.updatedAt)}</div>
+        <div class="row-end">
+          <div class="row-right">${formatTime(dm.updatedAt)}</div>
+          ${dm.unreadCount > 0 ? `<span class="unread-badge">${dm.unreadCount > 99 ? "99+" : dm.unreadCount}</span>` : ""}
+        </div>
       </div>`;
     })
     .join("");
@@ -376,12 +439,15 @@ function renderDms() {
       if (thread) openDmThread(thread);
     });
   });
+
+  updateDockBadges();
 }
 
 function renderGroups() {
   const groups = groupStore.listGroups();
   if (groups.length === 0) {
     $("groupList").innerHTML = `<p class="page-sub">No groups yet. Tap + New Group to create one.</p>`;
+    updateDockBadges();
     return;
   }
 
@@ -398,7 +464,10 @@ function renderGroups() {
           <div class="row-title">${escapeHtml(g.name)}</div>
           <div class="row-sub">${escapeHtml(preview)}</div>
         </div>
-        <div class="row-right">${g.members.length}</div>
+        <div class="row-end">
+          <div class="row-right">${g.members.length}</div>
+          ${g.unreadCount > 0 ? `<span class="unread-badge">${g.unreadCount > 99 ? "99+" : g.unreadCount}</span>` : ""}
+        </div>
       </div>`;
     })
     .join("");
@@ -409,6 +478,8 @@ function renderGroups() {
       if (group) openGroupThread(group);
     });
   });
+
+  updateDockBadges();
 }
 
 function renderLists() {
@@ -458,6 +529,7 @@ async function openDmThread(thread) {
   renderMessages();
   await dmStore.loadMessages(thread.id);
   renderMessages();
+  renderDms();
 
   dmStore.subscribeThread(thread.id, () => {
     renderMessages();
@@ -478,6 +550,7 @@ async function openGroupThread(group) {
   renderMessages();
   await groupStore.loadMessages(group.id);
   renderMessages();
+  renderGroups();
 
   groupStore.subscribeGroup(group.id, () => {
     renderMessages();
@@ -1249,8 +1322,13 @@ async function enterApp(user) {
   await Promise.all([dmStore.syncThreadsFromSupabase(), groupStore.syncGroups()]);
   renderLists();
   initGlobalPresence();
-  if ("Notification" in window && Notification.permission === "default") {
-    Notification.requestPermission().catch(() => {});
+  if ("Notification" in window) {
+    if (Notification.permission === "default") {
+      try {
+        await Notification.requestPermission();
+      } catch {}
+    }
+    await registerPushSubscription();
   }
   $("authGate").classList.remove("open");
 }
