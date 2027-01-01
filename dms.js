@@ -174,6 +174,7 @@ export function createDmStore() {
       senderCode: row.sender_code,
       text: row.text || "",
       attachment: row.attachment || null,
+      readAt: row.read_at || null,
       createdAt: new Date(row.created_at).getTime(),
     }));
     const last = messagesByThread[threadId][messagesByThread[threadId].length - 1];
@@ -182,6 +183,21 @@ export function createDmStore() {
       thread.updatedAt = last.createdAt;
     }
     persist();
+    await markRead(threadId);
+  }
+
+  async function markRead(threadId) {
+    const thread = threads.find((t) => t.id === threadId);
+    if (!thread || !myCode) return;
+    const roomId = makeRoomId(myCode, thread.peerCode);
+    const nowIso = new Date().toISOString();
+
+    await supabase
+      .from("dm_messages")
+      .update({ read_at: nowIso })
+      .eq("room_id", roomId)
+      .eq("receiver_code", myCode)
+      .is("read_at", null);
   }
 
   async function sendMessage(threadId, senderCode, text, attachment = null) {
@@ -201,6 +217,7 @@ export function createDmStore() {
       senderCode,
       text: clean,
       attachment: storedAttachment || attachment,
+      readAt: null,
       createdAt: Date.now(),
     };
 
@@ -210,13 +227,22 @@ export function createDmStore() {
     thread.updatedAt = msg.createdAt;
     persist();
 
-    await supabase.from("dm_messages").insert({
-      room_id: roomId,
-      sender_code: senderCode.toUpperCase(),
-      receiver_code: thread.peerCode.toUpperCase(),
-      text: clean,
-      attachment: storedAttachment,
-    });
+    const { data: inserted } = await supabase
+      .from("dm_messages")
+      .insert({
+        room_id: roomId,
+        sender_code: senderCode.toUpperCase(),
+        receiver_code: thread.peerCode.toUpperCase(),
+        text: clean,
+        attachment: storedAttachment,
+      })
+      .select()
+      .single();
+
+    if (inserted) {
+      msg.id = inserted.id;
+      persist();
+    }
 
     return msg;
   }
@@ -232,7 +258,7 @@ export function createDmStore() {
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "dm_messages", filter: `room_id=eq.${roomId}` },
-        (payload) => {
+        async (payload) => {
           const row = payload.new;
           if (!row || row.sender_code === myCode) return;
           const incoming = {
@@ -241,6 +267,7 @@ export function createDmStore() {
             senderCode: row.sender_code,
             text: row.text || "",
             attachment: row.attachment || null,
+            readAt: row.read_at || null,
             createdAt: new Date(row.created_at).getTime(),
           };
           const list = messagesByThread[threadId] || [];
@@ -250,7 +277,23 @@ export function createDmStore() {
           thread.lastMessage = incoming.text || incoming.attachment?.name || "Media";
           thread.updatedAt = incoming.createdAt;
           persist();
+          await markRead(threadId);
           onMessage(incoming);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "dm_messages", filter: `room_id=eq.${roomId}` },
+        (payload) => {
+          const row = payload.new;
+          if (!row) return;
+          const list = messagesByThread[threadId] || [];
+          const match = list.find((m) => m.id === row.id);
+          if (match) {
+            match.readAt = row.read_at || match.readAt;
+            persist();
+            onMessage(match);
+          }
         }
       )
       .subscribe();
@@ -271,6 +314,7 @@ export function createDmStore() {
     clearThread,
     syncThreadsFromSupabase,
     loadMessages,
+    markRead,
     sendMessage,
     subscribeThread,
     unsubscribeThread,
