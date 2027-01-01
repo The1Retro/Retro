@@ -6,7 +6,8 @@ const dmStore = createDmStore();
 const groupStore = createGroupStore();
 
 const BLOCKED_STORAGE_KEY = "retro_blocked_v1";
-const VAPID_PUBLIC_KEY = "BDDzcOlrcyGCfrTy_eJrIcsEQuG9AOB5fXUcX8GQG25CnSPKw17W6xBh6aglDP2MNrurwqrP6XK_mjWsUPg0";
+const VAPID_PUBLIC_KEY = "BGL-JiGu6M_d8RKNwl7yeyPbCeGFk22R21qZcX9FdqOKC0RKn0s7sGgFW0CLgBHRYd3iGm2sSOKp_pRimdn3VPE
+";
 const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶", "💋", "😔", "💔"];
 
 let signupAvatarDataUrl = "";
