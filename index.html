@@ -7,18 +7,104 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- Full-Page Auth Gate -->
+  <section class="auth-gate open" id="authGate" aria-label="Sign up or Log in">
+    <div class="auth-card">
+      <div class="brand auth-brand">RETRO</div>
+      <p class="modal-sub auth-sub" id="authSub">Sign up or log in to enter.</p>
+
+      <div class="auth-tabs" id="authTabs" role="tablist">
+        <button type="button" class="auth-tab active" data-auth-tab="login">Log in</button>
+        <button type="button" class="auth-tab" data-auth-tab="signup">Sign up</button>
+      </div>
+
+      <!-- LOG IN VIEW -->
+      <form class="auth-form" id="loginForm">
+        <div class="field-group">
+          <label for="loginEmail">Email</label>
+          <input type="email" id="loginEmail" placeholder="you@example.com" required autocomplete="email" />
+        </div>
+        <div class="field-group">
+          <label for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" placeholder="••••••••" required autocomplete="current-password" />
+        </div>
+        <button type="button" class="auth-link" id="openForgotBtn">Forgot password?</button>
+        <button type="submit" class="primary-btn full-w">Log in</button>
+      </form>
+
+      <!-- SIGN UP VIEW -->
+      <form class="auth-form hidden" id="signupForm">
+        <div class="auth-avatar-row">
+          <div class="auth-avatar-wrap">
+            <img id="signupAvatarPreview" class="auth-avatar-img" alt="Preview" />
+            <div id="signupAvatarFallback" class="auth-avatar-fallback">+</div>
+          </div>
+          <label for="signupAvatarInput" class="pill-btn">Add photo (optional)</label>
+          <input type="file" id="signupAvatarInput" accept="image/*" hidden />
+        </div>
+
+        <div class="field-group">
+          <label for="signupName">Name</label>
+          <input type="text" id="signupName" placeholder="Your name" required autocomplete="name" />
+        </div>
+        <div class="field-group">
+          <label for="signupEmail">Email</label>
+          <input type="email" id="signupEmail" placeholder="you@example.com" required autocomplete="email" />
+        </div>
+        <div class="field-group">
+          <label for="signupAge">Age (16+)</label>
+          <input type="number" id="signupAge" placeholder="16 or older" min="16" max="120" required />
+        </div>
+        <div class="field-group">
+          <label for="signupPassword">Password</label>
+          <input type="password" id="signupPassword" placeholder="At least 6 characters" minlength="6" required autocomplete="new-password" />
+        </div>
+        <button type="submit" class="primary-btn full-w">Create account</button>
+      </form>
+
+      <!-- FORGOT PASSWORD VIEW -->
+      <form class="auth-form hidden" id="forgotForm">
+        <div class="field-group">
+          <label for="forgotEmail">Account Email</label>
+          <input type="email" id="forgotEmail" placeholder="you@example.com" required autocomplete="email" />
+        </div>
+        <div class="field-group">
+          <label for="forgotNewPassword">New Password</label>
+          <input type="password" id="forgotNewPassword" placeholder="At least 6 characters" minlength="6" required />
+        </div>
+        <button type="submit" class="primary-btn full-w">Reset password</button>
+        <button type="button" class="auth-link center" id="backToLoginBtn">Back to log in</button>
+      </form>
+
+      <!-- POST-SIGNUP CHAT CODE REVEAL -->
+      <div class="auth-reveal hidden" id="codeRevealView">
+        <div class="auth-avatar-wrap lg">
+          <img id="revealAvatarPreview" class="auth-avatar-img" alt="Your photo" />
+          <div id="revealAvatarFallback" class="auth-avatar-fallback">R</div>
+        </div>
+        <h3 id="revealWelcome">Welcome!</h3>
+        <p class="modal-sub">Here is your permanent Chat Code. Share it so friends can find you.</p>
+        <div class="code-box reveal-code-box">
+          <span id="revealCodeText" class="code-text">RTR-0000</span>
+          <button type="button" class="copy-btn" id="revealCopyBtn">Copy</button>
+        </div>
+        <button type="button" class="primary-btn full-w" id="enterRetroBtn">Enter RETRO</button>
+      </div>
+    </div>
+  </section>
+
   <div class="app-shell">
     <!-- Top Bar -->
     <header class="topbar">
       <div class="brand">RETRO</div>
       <div class="topbar-actions">
-        <button class="icon-btn" id="openSearchBtn" aria-label="Search by Chat Code">
+        <button class="icon-btn" id="openSearchBtn" aria-label="Search by Chat Code" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="7"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
         </button>
-        <button class="icon-btn" id="openProfileBtn" aria-label="Profile">
+        <button class="icon-btn" id="openProfileBtn" aria-label="Profile" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="8" r="4"></circle>
             <path d="M5 20c0-3.87 3.13-7 7-7s7 3.13 7 7"></path>
@@ -161,6 +247,10 @@
           <button class="theme-chip" data-set-theme="pink" type="button">Pink</button>
           <button class="theme-chip" data-set-theme="blue" type="button">Blue</button>
         </div>
+      </div>
+
+      <div class="info-actions">
+        <button class="danger-btn" id="logoutBtn" type="button">Log out</button>
       </div>
     </div>
   </section>
