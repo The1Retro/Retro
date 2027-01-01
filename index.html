@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="white">
 <head>
-    <link rel="manifest" href="manifest.json" />
+  <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#08080a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -189,7 +189,6 @@
         <div class="page-head">
           <div>
             <h2>Groups</h2>
-            
           </div>
           <button class="pill-btn" id="newGroupBtn" type="button">+ New Group</button>
         </div>
@@ -367,7 +366,6 @@
     </div>
   </section>
 
-
   <!-- Thread View -->
   <div class="thread-overlay" id="threadOverlay">
     <div class="thread-header">
@@ -377,10 +375,13 @@
         </svg>
       </button>
       <button class="thread-identity" id="openThreadInfoBtn" type="button">
-        <div class="avatar-circle sm" id="threadAvatar">R</div>
+        <div class="avatar-wrap sm">
+          <div class="avatar-circle sm" id="threadAvatar">R</div>
+          <span class="online-dot" id="threadOnlineDot"></span>
+        </div>
         <div class="thread-info">
           <div class="thread-name" id="threadName">Chat</div>
-          <div class="thread-status" id="threadStatus">Online</div>
+          <div class="thread-status" id="threadStatus">Offline</div>
         </div>
       </button>
     </div>
