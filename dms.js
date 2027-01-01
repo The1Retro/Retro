@@ -114,21 +114,24 @@ export function createDmStore() {
     const { data, error } = await supabase
       .from("dm_messages")
       .select("*")
-      .or(`sender_code.eq.${myCode},receiver_code.eq.${myCode}`)
+      .or(`sender_code.eq.${myCode},recipient_code.eq.${myCode}`)
       .order("created_at", { ascending: false })
       .limit(100);
 
-    if (error || !data) return;
+    if (error || !data) {
+      if (error) console.error("DM sync error:", error.message);
+      return;
+    }
 
     const peerCodes = new Set();
     const unreadMap = new Map();
 
     data.forEach((row) => {
-      const peer = row.sender_code === myCode ? row.receiver_code : row.sender_code;
+      const peer = row.sender_code === myCode ? row.recipient_code : row.sender_code;
       if (!peer) return;
       peerCodes.add(peer);
 
-      if (row.receiver_code === myCode && !row.read_at) {
+      if (row.recipient_code === myCode && !row.read_at) {
         unreadMap.set(row.sender_code, (unreadMap.get(row.sender_code) || 0) + 1);
       }
 
@@ -184,7 +187,10 @@ export function createDmStore() {
       .eq("room_id", roomId)
       .order("created_at", { ascending: true });
 
-    if (error || !data) return;
+    if (error || !data) {
+      if (error) console.error("DM load error:", error.message);
+      return;
+    }
 
     messagesByThread[threadId] = data.map((row) => ({
       id: row.id,
@@ -217,7 +223,7 @@ export function createDmStore() {
       .from("dm_messages")
       .update({ read_at: nowIso })
       .eq("room_id", roomId)
-      .eq("receiver_code", myCode)
+      .eq("recipient_code", myCode)
       .is("read_at", null);
   }
 
@@ -248,24 +254,26 @@ export function createDmStore() {
     thread.updatedAt = msg.createdAt;
     persist();
 
-    const { data: inserted } = await supabase
+    const { data: inserted, error } = await supabase
       .from("dm_messages")
       .insert({
         room_id: roomId,
         sender_code: senderCode.toUpperCase(),
-        receiver_code: thread.peerCode.toUpperCase(),
+        recipient_code: thread.peerCode.toUpperCase(),
         text: clean,
         attachment: storedAttachment,
       })
       .select()
       .single();
 
-    if (inserted) {
+    if (error) {
+      console.error("DM insert error:", error.message);
+      alert(`Send failed: ${error.message}`);
+    } else if (inserted) {
       msg.id = inserted.id;
       persist();
     }
 
-    // Trigger closed-app push notification via Supabase Edge Function
     supabase.functions
       .invoke("send-push", {
         body: {
