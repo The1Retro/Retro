@@ -74,11 +74,17 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html,
 body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: var(--bg);
   color: var(--text);
-  min-height: 100dvh;
   transition: background 0.25s ease, color 0.25s ease;
 }
 
@@ -97,7 +103,10 @@ body {
 .app-shell {
   max-width: 560px;
   margin: 0 auto;
-  min-height: 100dvh;
+  height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding-bottom: 112px;
 }
 
@@ -751,6 +760,7 @@ input[type="date"] {
   position: fixed;
   top: 0;
   left: 0;
+  right: 0;
   width: 100%;
   height: var(--vvh, 100dvh);
   background: var(--bg);
@@ -799,11 +809,12 @@ input[type="date"] {
 }
 
 .thread-messages {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   padding: 16px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 8px;
