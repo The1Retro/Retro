@@ -1,3 +1,7 @@
+import { createDmStore } from "./dms.js";
+
+const dmStore = createDmStore();
+
 const state = {
   profile: {
     name: localStorage.getItem("retro_name") || "Mustapha",
@@ -5,12 +9,7 @@ const state = {
     avatar: localStorage.getItem("retro_avatar") || "",
     theme: localStorage.getItem("retro_theme") || "white",
   },
-  // Placeholder sample items for UI layout testing
-  dms: [
-    { id: "dm1", name: "Shakur", last: "Drop the code later", time: "2m", online: true },
-    { id: "dm2", name: "Susan", last: "That glass dock looks clean", time: "18m", online: true },
-    { id: "dm3", name: "Mayowa", last: "You on tonight?", time: "1h", online: false },
-  ],
+  // Placeholder sample items for Groups / Calls / Games (will swap later)
   groups: [
     { id: "g1", name: "Campus Squad", members: 6, last: "Who's pulling up?" },
     { id: "g2", name: "Late Night Games", members: 4, last: "Rematch in Tic-Tac-Toe" },
@@ -29,11 +28,6 @@ const state = {
     "RTR-4821": { name: "Mercy", online: true },
     "RTR-9053": { name: "Daniel", online: false },
   },
-  messagesByThread: {
-    dm1: [{ from: "them", text: "Yo, send me your RETRO code" }, { from: "me", text: "RTR-7392" }],
-    dm2: [{ from: "them", text: "That glass dock looks clean" }],
-    g1: [{ from: "them", text: "Who's pulling up?" }],
-  },
   activeThreadId: null,
 };
 
@@ -48,6 +42,11 @@ function showToast(text) {
   toast.textContent = text;
   toast.classList.add("show");
   setTimeout(() => toast.classList.remove("show"), 1800);
+}
+
+function formatTime(ts) {
+  if (!ts) return "";
+  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 function applyTheme(theme) {
@@ -85,20 +84,36 @@ function renderProfile() {
   }
 }
 
-function renderLists() {
-  $("dmList").innerHTML = state.dms
+function renderDms() {
+  const threads = dmStore.listThreads();
+  if (threads.length === 0) {
+    $("dmList").innerHTML = `<p class="page-sub">No DMs yet. Tap the search icon to add someone by Chat Code.</p>`;
+    return;
+  }
+
+  $("dmList").innerHTML = threads
     .map(
       (dm) => `
-      <div class="card-row" data-open-thread="${dm.id}" data-thread-name="${dm.name}" data-thread-status="${dm.online ? "Online" : "Offline"}">
-        <div class="avatar-circle">${dm.name.charAt(0)}</div>
+      <div class="card-row" data-open-dm="${dm.id}" data-thread-name="${dm.name}" data-thread-status="${dm.online ? "Online" : dm.peerCode}">
+        <div class="avatar-circle">${dm.name.charAt(0).toUpperCase()}</div>
         <div class="row-meta">
           <div class="row-title">${dm.name}</div>
-          <div class="row-sub">${dm.last}</div>
+          <div class="row-sub">${dm.lastMessage || "Say hi..."}</div>
         </div>
-        <div class="row-right">${dm.time}</div>
+        <div class="row-right">${formatTime(dm.updatedAt)}</div>
       </div>`
     )
     .join("");
+
+  document.querySelectorAll("[data-open-dm]").forEach((el) => {
+    el.addEventListener("click", () => {
+      openThread(el.dataset.openDm, el.dataset.threadName, el.dataset.threadStatus);
+    });
+  });
+}
+
+function renderLists() {
+  renderDms();
 
   $("groupList").innerHTML = state.groups
     .map(
@@ -131,12 +146,18 @@ function renderLists() {
   $("gameGrid").innerHTML = state.games
     .map(
       (game) => `
-      <div class="game-card" onclick="showToast('${game.title} coming next')">
+      <div class="game-card" data-game-title="${game.title}">
         <h4>${game.title}</h4>
         <p>${game.desc}</p>
       </div>`
     )
     .join("");
+
+  document.querySelectorAll("[data-game-title]").forEach((card) => {
+    card.addEventListener("click", () => {
+      showToast(`${card.dataset.gameTitle} coming next`);
+    });
+  });
 
   document.querySelectorAll("[data-open-thread]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -151,31 +172,39 @@ function openThread(id, name, status) {
   $("threadStatus").textContent = status;
   renderMessages();
   $("threadOverlay").classList.add("open");
+
+  dmStore.subscribeThread(id, () => {
+    renderMessages();
+    renderDms();
+  });
 }
 
 function renderMessages() {
-  const msgs = state.messagesByThread[state.activeThreadId] || [];
+  const msgs = dmStore.getMessages(state.activeThreadId);
   $("threadMessages").innerHTML = msgs
-    .map((m) => `<div class="msg ${m.from}">${m.text}</div>`)
+    .map((m) => {
+      const side = m.senderCode === state.profile.code ? "me" : "them";
+      return `<div class="msg ${side}">${m.text}</div>`;
+    })
     .join("");
   $("threadMessages").scrollTop = $("threadMessages").scrollHeight;
 }
 
 $("closeThreadBtn").addEventListener("click", () => {
+  dmStore.unsubscribeThread();
   $("threadOverlay").classList.remove("open");
 });
 
-$("messageForm").addEventListener("submit", (e) => {
+$("messageForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = $("messageInput");
   const text = input.value.trim();
   if (!text || !state.activeThreadId) return;
-  if (!state.messagesByThread[state.activeThreadId]) {
-    state.messagesByThread[state.activeThreadId] = [];
-  }
-  state.messagesByThread[state.activeThreadId].push({ from: "me", text });
+
+  await dmStore.sendMessage(state.activeThreadId, state.profile.code, text);
   input.value = "";
   renderMessages();
+  renderDms();
 });
 
 // Dock navigation across dedicated pages
@@ -232,8 +261,14 @@ $("lookupCodeBtn").addEventListener("click", () => {
       <button class="primary-btn" id="startDmFromCode">Message</button>
     </div>`;
   $("startDmFromCode").addEventListener("click", () => {
+    const thread = dmStore.openOrCreateDm({
+      code,
+      name: user.name,
+      online: user.online,
+    });
     $("searchModal").classList.remove("open");
-    openThread(`code-${code}`, user.name, user.online ? "Online" : "Offline");
+    renderDms();
+    openThread(thread.id, thread.name, thread.online ? "Online" : thread.peerCode);
   });
 });
 
