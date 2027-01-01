@@ -87,7 +87,7 @@ function showToast(text) {
   const toast = $("toast");
   toast.textContent = text;
   toast.classList.add("show");
-  setTimeout(() => toast.classList.remove("show"), 2200);
+  setTimeout(() => toast.classList.remove("show"), 2400);
 }
 
 function formatTime(ts) {
@@ -110,13 +110,23 @@ function generateChatCode() {
 
 function isAtLeast16(dobStr) {
   if (!dobStr) return false;
-  const dob = new Date(`${dobStr}T00:00:00`);
-  if (Number.isNaN(dob.getTime())) return false;
+  const parts = dobStr.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return false;
+  const [y, m, d] = parts;
+  const dob = new Date(y, m - 1, d);
+  if (dob.getFullYear() !== y || dob.getMonth() !== m - 1 || dob.getDate() !== d) return false;
+
   const today = new Date();
-  let age = today.getFullYear() - dob.getFullYear();
-  const m = today.getMonth() - dob.getMonth();
-  if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) age--;
+  let age = today.getFullYear() - y;
+  const monthDiff = today.getMonth() - (m - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < d)) {
+    age--;
+  }
   return age >= 16;
+}
+
+function getRedirectUrl() {
+  return `${window.location.origin}${window.location.pathname}`;
 }
 
 function applyTheme(theme) {
@@ -775,6 +785,19 @@ document.querySelectorAll(".theme-chip").forEach((chip) => {
   chip.addEventListener("click", () => applyTheme(chip.dataset.setTheme));
 });
 
+// ---------------- PASSWORD EYE TOGGLES ----------------
+document.querySelectorAll("[data-toggle-pw]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const input = $(btn.dataset.togglePw);
+    if (!input) return;
+    const isHidden = input.type === "password";
+    input.type = isHidden ? "text" : "password";
+    btn.querySelector(".eye-open")?.classList.toggle("hidden", isHidden);
+    btn.querySelector(".eye-closed")?.classList.toggle("hidden", !isHidden);
+    btn.setAttribute("aria-label", isHidden ? "Hide password" : "Show password");
+  });
+});
+
 // ---------------- SUPABASE AUTH GATE ----------------
 function showAuthView(view) {
   const isTabView = view === "login" || view === "signup";
@@ -783,6 +806,7 @@ function showAuthView(view) {
   $("signupForm").classList.toggle("hidden", view !== "signup");
   $("verifySignupForm").classList.toggle("hidden", view !== "verify");
   $("forgotForm").classList.toggle("hidden", view !== "forgot");
+  $("resetPasswordForm").classList.toggle("hidden", view !== "reset");
   $("codeRevealView").classList.toggle("hidden", view !== "reveal");
 
   if (isTabView) {
@@ -794,8 +818,10 @@ function showAuthView(view) {
     $("authSub").textContent = "Verify your email";
   } else if (view === "forgot") {
     $("authSub").textContent = "Reset your account password.";
+  } else if (view === "reset") {
+    $("authSub").textContent = "Choose a new password.";
   } else if (view === "reveal") {
-    $("authSub").textContent = "Account created!";
+    $("authSub").textContent = "Email verified!";
   }
 }
 
@@ -828,10 +854,11 @@ function enterApp(user) {
 function showRevealScreen(user) {
   pendingUser = user;
   const meta = user.user_metadata || {};
-  const name = meta.name || "Friend";
-  const code = meta.chat_code || generateChatCode();
+  const name = meta.name || user.email?.split("@")[0] || "Friend";
+  const code = meta.chat_code || localStorage.getItem("retro_code") || generateChatCode();
 
-  $("revealWelcome").textContent = `Welcome, ${name}!`;
+  localStorage.setItem("retro_code", code);
+  $("revealWelcome").textContent = `Congratulations, ${name}! Your account is created.`;
   $("revealCodeText").textContent = code;
 
   const savedAvatar = localStorage.getItem(`retro_avatar_${user.email}`) || signupAvatarDataUrl;
@@ -844,27 +871,34 @@ function showRevealScreen(user) {
     $("revealAvatarFallback").style.display = "grid";
     $("revealAvatarFallback").textContent = name.charAt(0).toUpperCase();
   }
+  $("authGate").classList.add("open");
   showAuthView("reveal");
 }
 
 async function initAuthGate() {
-  // Limit calendar picker to 16+
+  // Enforce max selectable DOB = today minus 16 years
   const maxDob = new Date();
   maxDob.setFullYear(maxDob.getFullYear() - 16);
-  $("signupDob").max = maxDob.toISOString().split("T")[0];
+  const maxDobStr = `${maxDob.getFullYear()}-${String(maxDob.getMonth() + 1).padStart(2, "0")}-${String(maxDob.getDate()).padStart(2, "0")}`;
+  $("signupDob").max = maxDobStr;
+
+  // Immediate live 16+ check when user picks a date
+  $("signupDob").addEventListener("change", () => {
+    const val = $("signupDob").value;
+    const valid = !val || isAtLeast16(val);
+    $("dobError").classList.toggle("hidden", valid);
+    if (val && !valid) {
+      showToast("You must be at least 16 years old");
+    }
+  });
 
   document.querySelectorAll(".auth-tab").forEach((btn) => {
     btn.addEventListener("click", () => showAuthView(btn.dataset.authTab));
   });
 
-  $("openForgotBtn").addEventListener("click", () => {
-    $("forgotCodeGroup").classList.add("hidden");
-    $("forgotNewPassGroup").classList.add("hidden");
-    $("forgotSubmitBtn").classList.add("hidden");
-    showAuthView("forgot");
-  });
-
+  $("openForgotBtn").addEventListener("click", () => showAuthView("forgot"));
   $("backToLoginBtn").addEventListener("click", () => showAuthView("login"));
+  $("backFromVerifyBtn").addEventListener("click", () => showAuthView("login"));
 
   // Big clickable + avatar picker
   $("signupAvatarInput").addEventListener("change", (e) => {
@@ -880,7 +914,7 @@ async function initAuthGate() {
     reader.readAsDataURL(file);
   });
 
-  // SIGN UP -> Supabase sends verification email/code
+  // SIGN UP -> Supabase sends confirmation LINK
   $("signupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = $("signupName").value.trim();
@@ -888,11 +922,15 @@ async function initAuthGate() {
     const dob = $("signupDob").value;
     const password = $("signupPassword").value;
 
-    if (!name || !email || password.length < 6) return;
     if (!isAtLeast16(dob)) {
+      $("dobError").classList.remove("hidden");
       showToast("You must be 16 or older to join RETRO");
+      $("signupDob").focus();
       return;
     }
+    $("dobError").classList.add("hidden");
+
+    if (!name || !email || password.length < 6) return;
 
     const btn = $("signupSubmitBtn");
     btn.disabled = true;
@@ -902,6 +940,7 @@ async function initAuthGate() {
       email,
       password,
       options: {
+        emailRedirectTo: getRedirectUrl(),
         data: { name, dob, chat_code: chatCode },
       },
     });
@@ -918,38 +957,13 @@ async function initAuthGate() {
 
     pendingEmail = email;
     if (data.session?.user) {
-      // Email confirmation is turned off in Supabase dashboard -> reveal Chat Code right away
       showRevealScreen(data.session.user);
     } else {
-      // Email confirmation is enabled -> show OTP code step
-      $("verifySignupText").textContent = `Enter the code sent to ${email} to verify your account.`;
+      localStorage.setItem("retro_pending_welcome", "1");
+      $("verifySignupText").textContent =
+        `We sent a confirmation link to ${email}. Tap it to verify your account and get your permanent Chat Code.`;
       showAuthView("verify");
-      showToast("Verification code sent to your email");
-    }
-  });
-
-  // VERIFY SIGN UP EMAIL CODE
-  $("verifySignupForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const token = $("verifySignupCode").value.trim();
-    if (!pendingEmail || !token) return;
-
-    const btn = $("verifySignupSubmitBtn");
-    btn.disabled = true;
-    const { data, error } = await supabase.auth.verifyOtp({
-      email: pendingEmail,
-      token,
-      type: "signup",
-    });
-    btn.disabled = false;
-
-    if (error) {
-      showToast(error.message);
-      return;
-    }
-
-    if (data.user) {
-      showRevealScreen(data.user);
+      showToast("Confirmation link sent to your email");
     }
   });
 
@@ -958,8 +972,9 @@ async function initAuthGate() {
     const { error } = await supabase.auth.resend({
       type: "signup",
       email: pendingEmail,
+      options: { emailRedirectTo: getRedirectUrl() },
     });
-    showToast(error ? error.message : "Code resent");
+    showToast(error ? error.message : "Confirmation link resent");
   });
 
   $("revealCopyBtn").addEventListener("click", async () => {
@@ -970,6 +985,7 @@ async function initAuthGate() {
   });
 
   $("enterRetroBtn").addEventListener("click", () => {
+    localStorage.removeItem("retro_pending_welcome");
     if (pendingUser) enterApp(pendingUser);
   });
 
@@ -992,8 +1008,9 @@ async function initAuthGate() {
     enterApp(data.user);
   });
 
-  // FORGOT PASSWORD: Step 1 (send recovery code)
-  $("sendResetCodeBtn").addEventListener("click", async () => {
+  // FORGOT PASSWORD (sends reset link)
+  $("forgotForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
     const email = $("forgotEmail").value.trim().toLowerCase();
     if (!email || !email.includes("@")) {
       showToast("Enter a valid email first");
@@ -1002,7 +1019,9 @@ async function initAuthGate() {
 
     const btn = $("sendResetCodeBtn");
     btn.disabled = true;
-    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: getRedirectUrl(),
+    });
     btn.disabled = false;
 
     if (error) {
@@ -1010,23 +1029,14 @@ async function initAuthGate() {
       return;
     }
 
-    $("forgotCodeGroup").classList.remove("hidden");
-    $("forgotNewPassGroup").classList.remove("hidden");
-    $("forgotSubmitBtn").classList.remove("hidden");
-    showToast("Reset code sent to your email");
+    showToast("Password reset link sent to your email");
+    showAuthView("login");
   });
 
-  // FORGOT PASSWORD: Step 2 (verify code + update password)
-  $("forgotForm").addEventListener("submit", async (e) => {
+  // RESET PASSWORD (after clicking email reset link)
+  $("resetPasswordForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const email = $("forgotEmail").value.trim().toLowerCase();
-    const token = $("forgotCodeInput").value.trim();
     const newPassword = $("forgotNewPassword").value;
-
-    if (!token) {
-      showToast("Enter the code from your email");
-      return;
-    }
     if (newPassword.length < 6) {
       showToast("Password must be at least 6 characters");
       return;
@@ -1034,30 +1044,19 @@ async function initAuthGate() {
 
     const btn = $("forgotSubmitBtn");
     btn.disabled = true;
-
-    const { error: verifyErr } = await supabase.auth.verifyOtp({
-      email,
-      token,
-      type: "recovery",
-    });
-    if (verifyErr) {
-      btn.disabled = false;
-      showToast(verifyErr.message);
-      return;
-    }
-
-    const { error: updateErr } = await supabase.auth.updateUser({ password: newPassword });
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
     btn.disabled = false;
 
-    if (updateErr) {
-      showToast(updateErr.message);
+    if (error) {
+      showToast(error.message);
       return;
     }
 
-    $("forgotForm").reset();
-    $("loginEmail").value = email;
-    showToast("Password updated — log in");
-    showAuthView("login");
+    $("resetPasswordForm").reset();
+    showToast("Password updated");
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user) enterApp(data.session.user);
+    else showAuthView("login");
   });
 
   // LOG OUT
@@ -1071,11 +1070,37 @@ async function initAuthGate() {
     showToast("Logged out");
   });
 
-  // Restore existing Supabase session
+  // Listen for email link callbacks (confirmation & password recovery)
+  supabase.auth.onAuthStateChange((event, session) => {
+    if (event === "PASSWORD_RECOVERY") {
+      $("authGate").classList.add("open");
+      showAuthView("reset");
+      return;
+    }
+    if (event === "SIGNED_IN" && session?.user) {
+      const wantsWelcome =
+        localStorage.getItem("retro_pending_welcome") === "1" ||
+        window.location.hash.includes("type=signup");
+      if (wantsWelcome) {
+        showRevealScreen(session.user);
+      } else {
+        enterApp(session.user);
+      }
+    }
+  });
+
+  // Restore existing Supabase session on load
   applyTheme(state.profile.theme);
   const { data } = await supabase.auth.getSession();
   if (data.session?.user) {
-    enterApp(data.session.user);
+    const wantsWelcome =
+      localStorage.getItem("retro_pending_welcome") === "1" ||
+      window.location.hash.includes("type=signup");
+    if (wantsWelcome) {
+      showRevealScreen(data.session.user);
+    } else {
+      enterApp(data.session.user);
+    }
   } else {
     $("authGate").classList.add("open");
     showAuthView("login");
