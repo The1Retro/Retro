@@ -65,6 +65,10 @@ export function createGroupStore() {
     return g ? g.messages || [] : [];
   }
 
+  function getTotalUnread() {
+    return groups.reduce((sum, g) => sum + (g.unreadCount || 0), 0);
+  }
+
   async function syncGroups() {
     if (!myCode) return listGroups();
 
@@ -114,7 +118,14 @@ export function createGroupStore() {
           role: m.role,
         }));
 
-      const lastMsg = (recentMsgs || []).find((m) => m.group_id === row.id);
+      const groupMsgs = (recentMsgs || []).filter((m) => m.group_id === row.id);
+      const lastMsg = groupMsgs[0];
+      const unreadCount = groupMsgs.filter(
+        (m) =>
+          m.sender_code !== myCode &&
+          !(Array.isArray(m.read_by) && m.read_by.includes(myCode))
+      ).length;
+
       const lastPreview = lastMsg
         ? lastMsg.text || (lastMsg.attachment?.name || "Media")
         : prev?.lastMessage || "";
@@ -131,6 +142,7 @@ export function createGroupStore() {
         members,
         messages: prev?.messages || [],
         lastMessage: lastPreview,
+        unreadCount,
         updatedAt,
       };
     });
@@ -197,6 +209,7 @@ export function createGroupStore() {
       members: memberRows.map((m) => ({ code: m.member_code, name: m.member_name, role: m.role })),
       messages: [],
       lastMessage: "",
+      unreadCount: 0,
       updatedAt: Date.now(),
     };
     groups.unshift(newGroup);
@@ -239,10 +252,16 @@ export function createGroupStore() {
   async function markRead(groupId) {
     const group = getGroup(groupId);
     if (!group || !myCode) return;
+
+    group.unreadCount = 0;
+
     const unread = (group.messages || []).filter(
       (m) => m.senderCode !== myCode && !(m.readBy || []).includes(myCode) && !String(m.id).startsWith("gmsg_")
     );
-    if (unread.length === 0) return;
+    if (unread.length === 0) {
+      persist();
+      return;
+    }
 
     for (const m of unread) {
       const nextReadBy = [...new Set([...(m.readBy || []), myCode])];
@@ -307,6 +326,21 @@ export function createGroupStore() {
     if (inserted) {
       tempMsg.id = inserted.id;
       persist();
+    }
+
+    // Trigger closed-app push notifications for all other group members
+    const recipients = (group.members || []).filter((m) => m.code !== myCode);
+    for (const member of recipients) {
+      supabase.functions
+        .invoke("send-push", {
+          body: {
+            recipient_code: member.code.toUpperCase(),
+            title: group.name,
+            body: `${myName}: ${clean || attachment?.name || "Sent a media file"}`,
+            url: "./",
+          },
+        })
+        .catch(() => {});
     }
 
     return tempMsg;
@@ -454,6 +488,7 @@ export function createGroupStore() {
     listGroups,
     getGroup,
     getMessages,
+    getTotalUnread,
     syncGroups,
     createGroup,
     loadMessages,
