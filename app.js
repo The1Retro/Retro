@@ -6,8 +6,9 @@ const dmStore = createDmStore();
 const groupStore = createGroupStore();
 
 const BLOCKED_STORAGE_KEY = "retro_blocked_v1";
-const VAPID_PUBLIC_KEY = "BGL-JiGu6M_d8RKNwl7yeyPbCeGFk22R21qZcX9FdqOKC0RKn0s7sGgFW0CLgBHRYd3iGm2sSOKp_pRimdn3VPE
-";
+// Fix (keep it on one line):
+const VAPID_PUBLIC_KEY = "BGL-JiGu6M_d8RKNwl7yeyPbCeGFk22R21qZcX9FdqOKC0RKn0s7sGgFW0CLgBHRYd3iGm2sSOKp_pRimdn3VPE";
+
 const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶", "💋", "😔", "💔"];
 
 let signupAvatarDataUrl = "";
