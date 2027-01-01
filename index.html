@@ -26,7 +26,19 @@
         </div>
         <div class="field-group">
           <label for="loginPassword">Password</label>
-          <input type="password" id="loginPassword" placeholder="••••••••" required autocomplete="current-password" />
+          <div class="password-wrap">
+            <input type="password" id="loginPassword" placeholder="••••••••" required autocomplete="current-password" />
+            <button type="button" class="pw-toggle" data-toggle-pw="loginPassword" aria-label="Show password">
+              <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              <svg class="eye-closed hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+              </svg>
+            </button>
+          </div>
         </div>
         <button type="button" class="auth-link" id="openForgotBtn">Forgot password?</button>
         <button type="submit" class="primary-btn full-w" id="loginSubmitBtn">Log in</button>
@@ -55,51 +67,68 @@
         <div class="field-group">
           <label for="signupDob">Date of birth (16+)</label>
           <input type="date" id="signupDob" required />
+          <small class="hint error-hint hidden" id="dobError">You must be at least 16 years old to join RETRO.</small>
         </div>
 
         <div class="field-group">
           <label for="signupPassword">Password</label>
-          <input type="password" id="signupPassword" placeholder="At least 6 characters" minlength="6" required autocomplete="new-password" />
+          <div class="password-wrap">
+            <input type="password" id="signupPassword" placeholder="At least 6 characters" minlength="6" required autocomplete="new-password" />
+            <button type="button" class="pw-toggle" data-toggle-pw="signupPassword" aria-label="Show password">
+              <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              <svg class="eye-closed hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+              </svg>
+            </button>
+          </div>
         </div>
 
         <button type="submit" class="primary-btn full-w" id="signupSubmitBtn">Create account</button>
       </form>
 
-      <!-- EMAIL VERIFICATION STEP (AFTER SIGN UP) -->
-      <form class="auth-form hidden" id="verifySignupForm">
+      <!-- EMAIL LINK VERIFICATION STEP (AFTER SIGN UP) -->
+      <div class="auth-reveal hidden" id="verifySignupForm">
+        <h3>Check your email</h3>
         <p class="modal-sub center-text" id="verifySignupText">
-          Enter the code sent to your email to verify your account.
+          We sent a confirmation link to your email. Tap it to verify your account and get your permanent Chat Code.
         </p>
-        <div class="field-group">
-          <label for="verifySignupCode">Verification Code</label>
-          <input type="text" id="verifySignupCode" inputmode="numeric" placeholder="Enter email code" required />
-        </div>
-        <button type="submit" class="primary-btn full-w" id="verifySignupSubmitBtn">Verify &amp; continue</button>
-        <button type="button" class="auth-link center" id="resendSignupCodeBtn">Resend code</button>
-      </form>
+        <button type="button" class="primary-btn full-w" id="resendSignupCodeBtn">Resend link</button>
+        <button type="button" class="auth-link center" id="backFromVerifyBtn">Back to log in</button>
+      </div>
 
-      <!-- FORGOT PASSWORD VIEW -->
+      <!-- FORGOT PASSWORD VIEW (LINK FLOW) -->
       <form class="auth-form hidden" id="forgotForm">
         <div class="field-group">
           <label for="forgotEmail">Account Email</label>
-          <div class="code-verify-row">
-            <input type="email" id="forgotEmail" placeholder="you@example.com" required autocomplete="email" />
-            <button type="button" class="pill-btn" id="sendResetCodeBtn">Send code</button>
+          <input type="email" id="forgotEmail" placeholder="you@example.com" required autocomplete="email" />
+        </div>
+        <button type="submit" class="primary-btn full-w" id="sendResetCodeBtn">Send reset link</button>
+        <button type="button" class="auth-link center" id="backToLoginBtn">Back to log in</button>
+      </form>
+
+      <!-- RESET PASSWORD VIEW (AFTER TAPPING EMAIL LINK) -->
+      <form class="auth-form hidden" id="resetPasswordForm">
+        <div class="field-group">
+          <label for="forgotNewPassword">New Password</label>
+          <div class="password-wrap">
+            <input type="password" id="forgotNewPassword" placeholder="At least 6 characters" minlength="6" required autocomplete="new-password" />
+            <button type="button" class="pw-toggle" data-toggle-pw="forgotNewPassword" aria-label="Show password">
+              <svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              <svg class="eye-closed hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+              </svg>
+            </button>
           </div>
         </div>
-
-        <div class="field-group hidden" id="forgotCodeGroup">
-          <label for="forgotCodeInput">Reset Code</label>
-          <input type="text" id="forgotCodeInput" inputmode="numeric" placeholder="Enter code from email" />
-        </div>
-
-        <div class="field-group hidden" id="forgotNewPassGroup">
-          <label for="forgotNewPassword">New Password</label>
-          <input type="password" id="forgotNewPassword" placeholder="At least 6 characters" minlength="6" />
-        </div>
-
-        <button type="submit" class="primary-btn full-w hidden" id="forgotSubmitBtn">Reset password</button>
-        <button type="button" class="auth-link center" id="backToLoginBtn">Back to log in</button>
+        <button type="submit" class="primary-btn full-w" id="forgotSubmitBtn">Update password</button>
       </form>
 
       <!-- POST-SIGNUP CHAT CODE REVEAL -->
@@ -108,7 +137,7 @@
           <img id="revealAvatarPreview" class="auth-avatar-img" alt="Your photo" />
           <div id="revealAvatarFallback" class="auth-avatar-fallback">R</div>
         </div>
-        <h3 id="revealWelcome">Welcome!</h3>
+        <h3 id="revealWelcome">Congratulations, account created!</h3>
         <p class="modal-sub">Here is your permanent Chat Code. Share it so friends can find you.</p>
         <div class="code-box reveal-code-box">
           <span id="revealCodeText" class="code-text">RTR-0000</span>
