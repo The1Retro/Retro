@@ -159,7 +159,9 @@ async function registerPushSubscription() {
       });
     }
     const json = sub.toJSON();
-    await supabase.from("push_subscriptions").upsert(
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
+
+    const { error } = await supabase.from("push_subscriptions").upsert(
       {
         chat_code: state.profile.code.toUpperCase(),
         endpoint: json.endpoint,
@@ -168,6 +170,10 @@ async function registerPushSubscription() {
       },
       { onConflict: "endpoint" }
     );
+    if (error) {
+      console.error("Push DB save error:", error.message);
+      showToast(`Push error: ${error.message}`);
+    }
   } catch (err) {
     console.warn("Push subscribe error:", err);
   }
@@ -377,6 +383,7 @@ function renderAvatarEl(el, name, avatar) {
 function updateDockBadges() {
   const dmUnread = dmStore.getTotalUnread();
   const grpUnread = groupStore.getTotalUnread();
+  const totalUnread = dmUnread + grpUnread;
 
   const chatBadge = $("dockChatsBadge");
   if (chatBadge) {
@@ -388,6 +395,14 @@ function updateDockBadges() {
   if (grpBadge) {
     grpBadge.textContent = grpUnread > 99 ? "99+" : String(grpUnread);
     grpBadge.classList.toggle("show", grpUnread > 0);
+  }
+
+  if ("setAppBadge" in navigator) {
+    if (totalUnread > 0) {
+      navigator.setAppBadge(totalUnread).catch(() => {});
+    } else {
+      navigator.clearAppBadge().catch(() => {});
+    }
   }
 }
 
