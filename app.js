@@ -15,6 +15,13 @@ let newGroupAvatarDataUrl = "";
 let newGroupAvatarMime = "image/jpeg";
 let selectedGroupCodes = new Set();
 
+let globalPresenceChannel = null;
+let onlineCodes = new Set();
+let presenceChannel = null;
+let typingTimeout = null;
+let isTyping = false;
+let peerTypingMap = new Map();
+
 function loadJson(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -159,6 +166,137 @@ async function upsertProfileRow(user, overrides = {}) {
   await supabase.from("profiles").upsert(payload, { onConflict: "id" });
 }
 
+// ---------------- GLOBAL ONLINE PRESENCE & TYPING ----------------
+function initGlobalPresence() {
+  if (!state.profile.code || globalPresenceChannel) return;
+
+  globalPresenceChannel = supabase.channel("retro-online", {
+    config: { presence: { key: state.profile.code } },
+  });
+
+  const syncOnline = () => {
+    const next = new Set();
+    const states = globalPresenceChannel.presenceState();
+    for (const code of Object.keys(states)) {
+      if (code !== state.profile.code) next.add(code);
+    }
+    onlineCodes = next;
+    renderDms();
+    updateThreadOnlineDot();
+  };
+
+  globalPresenceChannel
+    .on("presence", { event: "sync" }, syncOnline)
+    .on("presence", { event: "join" }, syncOnline)
+    .on("presence", { event: "leave" }, syncOnline)
+    .subscribe(async (status) => {
+      if (status === "SUBSCRIBED") {
+        await globalPresenceChannel.track({
+          code: state.profile.code,
+          name: state.profile.name,
+        });
+      }
+    });
+}
+
+function updateThreadOnlineDot() {
+  const dot = $("threadOnlineDot");
+  if (!dot) return;
+  const active = state.activeThread;
+  const show =
+    active?.kind === "dm" &&
+    !state.blockedCodes.includes(active.peerCode) &&
+    onlineCodes.has(active.peerCode);
+  dot.classList.toggle("show", Boolean(show));
+}
+
+function updateThreadStatusText() {
+  const active = state.activeThread;
+  if (!active) return;
+
+  if (active.kind === "dm") {
+    if (state.blockedCodes.includes(active.peerCode)) {
+      $("threadStatus").textContent = "Blocked";
+      return;
+    }
+    if (peerTypingMap.get(active.peerCode)) {
+      $("threadStatus").textContent = "typing...";
+      return;
+    }
+    $("threadStatus").textContent = active.peerCode;
+  } else {
+    const group = groupStore.getGroup(active.id);
+    const typers = [...peerTypingMap.entries()]
+      .filter(([code, activeTyping]) => activeTyping && code !== state.profile.code)
+      .map(([code]) => group?.members.find((m) => m.code === code)?.name || code);
+
+    if (typers.length === 1) {
+      $("threadStatus").textContent = `${typers[0]} typing...`;
+    } else if (typers.length > 1) {
+      $("threadStatus").textContent = `${typers.length} people typing...`;
+    } else {
+      $("threadStatus").textContent = `${group?.members.length || 0} members`;
+    }
+  }
+}
+
+function subscribeThreadPresence(kind, id) {
+  unsubscribeThreadPresence();
+  peerTypingMap.clear();
+  if (!id || !state.profile.code) return;
+
+  presenceChannel = supabase.channel(`presence-${kind}-${id}`, {
+    config: { presence: { key: state.profile.code } },
+  });
+
+  const syncFromState = () => {
+    const nextMap = new Map();
+    const states = presenceChannel.presenceState();
+    for (const [code, entries] of Object.entries(states)) {
+      if (code === state.profile.code) continue;
+      nextMap.set(code, entries.some((e) => e.typing));
+    }
+    peerTypingMap = nextMap;
+    updateThreadStatusText();
+  };
+
+  presenceChannel
+    .on("presence", { event: "sync" }, syncFromState)
+    .on("presence", { event: "join" }, syncFromState)
+    .on("presence", { event: "leave" }, syncFromState)
+    .subscribe(async (status) => {
+      if (status === "SUBSCRIBED") {
+        await presenceChannel.track({
+          code: state.profile.code,
+          name: state.profile.name,
+          typing: false,
+        });
+      }
+    });
+}
+
+function unsubscribeThreadPresence() {
+  clearTimeout(typingTimeout);
+  isTyping = false;
+  peerTypingMap.clear();
+  if (presenceChannel) {
+    supabase.removeChannel(presenceChannel);
+    presenceChannel = null;
+  }
+}
+
+async function setTypingState(typing) {
+  if (!presenceChannel || isTyping === typing) return;
+  isTyping = typing;
+  try {
+    await presenceChannel.track({
+      code: state.profile.code,
+      name: state.profile.name,
+      typing,
+    });
+  } catch {}
+}
+
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
   state.profile.theme = theme;
@@ -212,13 +350,17 @@ function renderDms() {
   $("dmList").innerHTML = threads
     .map((dm) => {
       const blocked = state.blockedCodes.includes(dm.peerCode);
+      const isOnline = !blocked && onlineCodes.has(dm.peerCode);
       const sub = blocked ? "Blocked" : dm.lastMessage || "Say hi...";
       const avatarHtml = dm.avatar
         ? `<img src="${escapeHtml(dm.avatar)}" alt="${escapeHtml(dm.name)}" />`
         : escapeHtml(dm.name.charAt(0).toUpperCase());
       return `
       <div class="card-row" data-open-dm="${escapeHtml(dm.id)}">
-        <div class="avatar-circle">${avatarHtml}</div>
+        <div class="avatar-wrap">
+          <div class="avatar-circle">${avatarHtml}</div>
+          <span class="online-dot ${isOnline ? "show" : ""}"></span>
+        </div>
         <div class="row-meta">
           <div class="row-title">${escapeHtml(dm.name)}</div>
           <div class="row-sub">${escapeHtml(sub)}</div>
@@ -310,6 +452,8 @@ async function openDmThread(thread) {
   const blocked = state.blockedCodes.includes(thread.peerCode);
   $("threadStatus").textContent = blocked ? "Blocked" : thread.peerCode;
   $("threadOverlay").classList.add("open");
+  updateThreadOnlineDot();
+  subscribeThreadPresence("dm", thread.id);
 
   renderMessages();
   await dmStore.loadMessages(thread.id);
@@ -328,6 +472,8 @@ async function openGroupThread(group) {
   $("threadName").textContent = group.name;
   $("threadStatus").textContent = `${group.members.length} members`;
   $("threadOverlay").classList.add("open");
+  updateThreadOnlineDot();
+  subscribeThreadPresence("group", group.id);
 
   renderMessages();
   await groupStore.loadMessages(group.id);
@@ -367,7 +513,16 @@ function renderMessages() {
           : "";
       const textHtml = m.text ? `<div>${escapeHtml(m.text)}</div>` : "";
       const attHtml = renderAttachmentHtml(m.attachment);
-      return `<div class="msg ${side}">${senderLabel}${textHtml}${attHtml}</div>`;
+      let receiptHtml = "";
+      if (side === "me") {
+        if (active.kind === "dm") {
+          receiptHtml = `<div class="msg-meta">${m.readAt ? "Read" : "Sent"}</div>`;
+        } else {
+          const othersRead = (m.readBy || []).filter((c) => c !== state.profile.code).length;
+          receiptHtml = `<div class="msg-meta">${othersRead > 0 ? `Read · ${othersRead}` : "Sent"}</div>`;
+        }
+      }
+      return `<div class="msg ${side}">${senderLabel}${textHtml}${attHtml}${receiptHtml}</div>`;
     })
     .join("");
   $("threadMessages").scrollTop = $("threadMessages").scrollHeight;
@@ -376,11 +531,21 @@ function renderMessages() {
 $("closeThreadBtn").addEventListener("click", () => {
   dmStore.unsubscribeThread();
   groupStore.unsubscribeGroup();
+  unsubscribeThreadPresence();
   state.activeThread = null;
   state.pendingAttachment = null;
   $("attachmentPreview").classList.add("hidden");
   $("emojiPopover").classList.add("hidden");
   $("threadOverlay").classList.remove("open");
+  updateThreadOnlineDot();
+});
+
+// Typing indicator input listener
+$("messageInput").addEventListener("input", () => {
+  if (!state.activeThread) return;
+  setTypingState(true);
+  clearTimeout(typingTimeout);
+  typingTimeout = setTimeout(() => setTypingState(false), 1600);
 });
 
 // Emoji picker
@@ -480,6 +645,9 @@ $("messageForm").addEventListener("submit", async (e) => {
   const attachment = state.pendingAttachment;
   if (!text && !attachment) return;
 
+  clearTimeout(typingTimeout);
+  setTypingState(false);
+
   if (active.kind === "dm") {
     const payloadText = text || (attachment.kind === "audio" ? "Voice note" : attachment.name);
     await dmStore.sendMessage(active.id, state.profile.code, payloadText, attachment);
@@ -539,7 +707,8 @@ $("openThreadInfoBtn").addEventListener("click", () => {
         showToast("User blocked");
       }
       saveJson(BLOCKED_STORAGE_KEY, state.blockedCodes);
-      $("threadStatus").textContent = state.blockedCodes.includes(dm.peerCode) ? "Blocked" : dm.peerCode;
+      updateThreadStatusText();
+      updateThreadOnlineDot();
       renderDms();
       $("openThreadInfoBtn").click();
     });
@@ -718,6 +887,7 @@ function renderGroupInfoPage(groupId) {
         return;
       }
       groupStore.unsubscribeGroup();
+      unsubscribeThreadPresence();
       $("threadInfoPage").classList.remove("open");
       $("threadOverlay").classList.remove("open");
       state.activeThread = null;
@@ -1029,7 +1199,6 @@ async function syncProfileFromUser(user) {
   const meta = user.user_metadata || {};
   const email = (user.email || "").toLowerCase();
 
-  // Pull the latest saved profile row from Supabase first
   const { data: dbProfile } = await supabase
     .from("profiles")
     .select("name, chat_code, avatar_url")
@@ -1079,6 +1248,10 @@ async function enterApp(user) {
   renderProfile();
   await Promise.all([dmStore.syncThreadsFromSupabase(), groupStore.syncGroups()]);
   renderLists();
+  initGlobalPresence();
+  if ("Notification" in window && Notification.permission === "default") {
+    Notification.requestPermission().catch(() => {});
+  }
   $("authGate").classList.remove("open");
 }
 
@@ -1275,6 +1448,12 @@ async function initAuthGate() {
     await supabase.auth.signOut();
     dmStore.unsubscribeThread();
     groupStore.unsubscribeGroup();
+    unsubscribeThreadPresence();
+    if (globalPresenceChannel) {
+      supabase.removeChannel(globalPresenceChannel);
+      globalPresenceChannel = null;
+    }
+    onlineCodes.clear();
     pendingUser = null;
     $("profilePage").classList.remove("open");
     $("threadOverlay").classList.remove("open");
