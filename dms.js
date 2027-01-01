@@ -1,3 +1,5 @@
+import { supabase } from "./supabaseClient.js";
+
 const DM_STORAGE_KEY = "retro_dms_v1";
 const MSG_STORAGE_KEY = "retro_messages_v1";
 
@@ -11,17 +13,50 @@ function readJson(key, fallback) {
 }
 
 function writeJson(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
 }
 
-export function createDmStore(transport = null) {
+function makeRoomId(codeA, codeB) {
+  return [codeA.toUpperCase(), codeB.toUpperCase()].sort().join("__");
+}
+
+async function uploadDmAttachment(roomId, attachment) {
+  if (!attachment?.dataUrl) return null;
+  try {
+    const res = await fetch(attachment.dataUrl);
+    const blob = await res.blob();
+    const safeName = (attachment.name || "file").replace(/[^a-zA-Z0-9._-]/g, "_");
+    const path = `dm/${roomId}/${Date.now()}_${safeName}`;
+    const { error } = await supabase.storage
+      .from("retro-media")
+      .upload(path, blob, { contentType: attachment.mimeType || blob.type || "application/octet-stream" });
+    if (error) return null;
+    const { data } = supabase.storage.from("retro-media").getPublicUrl(path);
+    return {
+      kind: attachment.kind,
+      name: attachment.name,
+      url: data?.publicUrl || "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function createDmStore() {
+  let myCode = "";
   let threads = readJson(DM_STORAGE_KEY, []);
   let messagesByThread = readJson(MSG_STORAGE_KEY, {});
-  let activeUnsub = null;
+  let activeChannel = null;
 
   function persist() {
     writeJson(DM_STORAGE_KEY, threads);
     writeJson(MSG_STORAGE_KEY, messagesByThread);
+  }
+
+  function setMyCode(code) {
+    myCode = (code || "").toUpperCase();
   }
 
   function listThreads() {
@@ -32,7 +67,7 @@ export function createDmStore(transport = null) {
     return messagesByThread[threadId] || [];
   }
 
-  function openOrCreateDm({ code, name, online = false }) {
+  function openOrCreateDm({ code, name, avatar = "", online = false }) {
     const normalizedCode = code.trim().toUpperCase();
     const threadId = `dm_${normalizedCode}`;
     let thread = threads.find((t) => t.id === threadId);
@@ -42,12 +77,16 @@ export function createDmStore(transport = null) {
         id: threadId,
         peerCode: normalizedCode,
         name,
+        avatar,
         online,
         lastMessage: "",
         updatedAt: Date.now(),
       };
       threads.unshift(thread);
       if (!messagesByThread[threadId]) messagesByThread[threadId] = [];
+      persist();
+    } else if (avatar && !thread.avatar) {
+      thread.avatar = avatar;
       persist();
     }
     return thread;
@@ -64,67 +103,174 @@ export function createDmStore(transport = null) {
     persist();
   }
 
+  async function syncThreadsFromSupabase() {
+    if (!myCode) return;
+    const { data, error } = await supabase
+      .from("dm_messages")
+      .select("*")
+      .or(`sender_code.eq.${myCode},receiver_code.eq.${myCode}`)
+      .order("created_at", { ascending: false })
+      .limit(100);
+
+    if (error || !data) return;
+
+    const peerCodes = new Set();
+    data.forEach((row) => {
+      const peer = row.sender_code === myCode ? row.receiver_code : row.sender_code;
+      if (!peer) return;
+      peerCodes.add(peer);
+      const threadId = `dm_${peer}`;
+      let t = threads.find((x) => x.id === threadId);
+      const ts = new Date(row.created_at).getTime();
+      if (!t) {
+        t = {
+          id: threadId,
+          peerCode: peer,
+          name: peer,
+          avatar: "",
+          online: false,
+          lastMessage: row.text || "",
+          updatedAt: ts,
+        };
+        threads.push(t);
+      } else if (ts > (t.updatedAt || 0)) {
+        t.lastMessage = row.text || "";
+        t.updatedAt = ts;
+      }
+    });
+
+    if (peerCodes.size > 0) {
+      const { data: profiles } = await supabase
+        .from("profiles")
+        .select("chat_code, name, avatar_url")
+        .in("chat_code", [...peerCodes]);
+      (profiles || []).forEach((p) => {
+        const t = threads.find((x) => x.peerCode === p.chat_code);
+        if (t) {
+          t.name = p.name || t.name;
+          t.avatar = p.avatar_url || t.avatar;
+        }
+      });
+    }
+    persist();
+  }
+
+  async function loadMessages(threadId) {
+    const thread = threads.find((t) => t.id === threadId);
+    if (!thread || !myCode) return;
+    const roomId = makeRoomId(myCode, thread.peerCode);
+
+    const { data, error } = await supabase
+      .from("dm_messages")
+      .select("*")
+      .eq("room_id", roomId)
+      .order("created_at", { ascending: true });
+
+    if (error || !data) return;
+
+    messagesByThread[threadId] = data.map((row) => ({
+      id: row.id,
+      threadId,
+      senderCode: row.sender_code,
+      text: row.text || "",
+      attachment: row.attachment || null,
+      createdAt: new Date(row.created_at).getTime(),
+    }));
+    const last = messagesByThread[threadId][messagesByThread[threadId].length - 1];
+    if (last) {
+      thread.lastMessage = last.text || last.attachment?.name || "Media";
+      thread.updatedAt = last.createdAt;
+    }
+    persist();
+  }
+
   async function sendMessage(threadId, senderCode, text, attachment = null) {
     const clean = (text || "").trim();
-    if ((!clean && !attachment) || !threadId) return null;
+    const thread = threads.find((t) => t.id === threadId);
+    if ((!clean && !attachment) || !thread) return null;
+
+    const roomId = makeRoomId(senderCode, thread.peerCode);
+    let storedAttachment = null;
+    if (attachment) {
+      storedAttachment = await uploadDmAttachment(roomId, attachment);
+    }
 
     const msg = {
       id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       threadId,
       senderCode,
       text: clean,
-      attachment,
+      attachment: storedAttachment || attachment,
       createdAt: Date.now(),
     };
 
     if (!messagesByThread[threadId]) messagesByThread[threadId] = [];
     messagesByThread[threadId].push(msg);
-
-    const thread = threads.find((t) => t.id === threadId);
-    if (thread) {
-      thread.lastMessage = clean || (attachment?.name || "Media");
-      thread.updatedAt = msg.createdAt;
-    }
+    thread.lastMessage = clean || attachment?.name || "Media";
+    thread.updatedAt = msg.createdAt;
     persist();
 
-    // Hook for Supabase Realtime later
-    if (transport?.sendMessage) {
-      await transport.sendMessage(msg);
-    }
+    await supabase.from("dm_messages").insert({
+      room_id: roomId,
+      sender_code: senderCode.toUpperCase(),
+      receiver_code: thread.peerCode.toUpperCase(),
+      text: clean,
+      attachment: storedAttachment,
+    });
+
     return msg;
   }
 
   function subscribeThread(threadId, onMessage) {
-    if (activeUnsub) activeUnsub();
-    activeUnsub = transport?.subscribeThread
-      ? transport.subscribeThread(threadId, (incoming) => {
+    unsubscribeThread();
+    const thread = threads.find((t) => t.id === threadId);
+    if (!thread || !myCode) return;
+    const roomId = makeRoomId(myCode, thread.peerCode);
+
+    activeChannel = supabase
+      .channel(`dm-${roomId}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "dm_messages", filter: `room_id=eq.${roomId}` },
+        (payload) => {
+          const row = payload.new;
+          if (!row || row.sender_code === myCode) return;
+          const incoming = {
+            id: row.id,
+            threadId,
+            senderCode: row.sender_code,
+            text: row.text || "",
+            attachment: row.attachment || null,
+            createdAt: new Date(row.created_at).getTime(),
+          };
           const list = messagesByThread[threadId] || [];
           if (list.some((m) => m.id === incoming.id)) return;
           list.push(incoming);
           messagesByThread[threadId] = list;
-          const thread = threads.find((t) => t.id === threadId);
-          if (thread) {
-            thread.lastMessage = incoming.text;
-            thread.updatedAt = incoming.createdAt || Date.now();
-          }
+          thread.lastMessage = incoming.text || incoming.attachment?.name || "Media";
+          thread.updatedAt = incoming.createdAt;
           persist();
           onMessage(incoming);
-        })
-      : null;
+        }
+      )
+      .subscribe();
   }
 
   function unsubscribeThread() {
-    if (activeUnsub) {
-      activeUnsub();
-      activeUnsub = null;
+    if (activeChannel) {
+      supabase.removeChannel(activeChannel);
+      activeChannel = null;
     }
   }
 
   return {
+    setMyCode,
     listThreads,
     getMessages,
     openOrCreateDm,
     clearThread,
+    syncThreadsFromSupabase,
+    loadMessages,
     sendMessage,
     subscribeThread,
     unsubscribeThread,
