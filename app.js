@@ -1,15 +1,15 @@
 import { createDmStore } from "./dms.js";
+import { supabase } from "./supabaseClient.js";
 
 const dmStore = createDmStore();
 
 const GROUPS_STORAGE_KEY = "retro_groups_v1";
 const BLOCKED_STORAGE_KEY = "retro_blocked_v1";
-const AUTH_USERS_KEY = "retro_auth_users_v1";
-const AUTH_SESSION_KEY = "retro_auth_session_v1";
 const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶"];
 
 let signupAvatarDataUrl = "";
-let pendingSession = null;
+let pendingEmail = "";
+let pendingUser = null;
 
 function loadJson(key, fallback) {
   try {
@@ -60,15 +60,11 @@ const state = {
     "RTR-4821": { name: "Mercy", online: true },
     "RTR-9053": { name: "Daniel", online: false },
   },
-  activeThread: null, // { kind: "dm" | "group", id, peerCode? }
+  activeThread: null,
   pendingAttachment: null,
   recorder: null,
   recordChunks: [],
 };
-
-if (!localStorage.getItem("retro_code")) {
-  localStorage.setItem("retro_code", state.profile.code);
-}
 
 const $ = (id) => document.getElementById(id);
 
@@ -91,7 +87,7 @@ function showToast(text) {
   const toast = $("toast");
   toast.textContent = text;
   toast.classList.add("show");
-  setTimeout(() => toast.classList.remove("show"), 1800);
+  setTimeout(() => toast.classList.remove("show"), 2200);
 }
 
 function formatTime(ts) {
@@ -105,6 +101,22 @@ function escapeHtml(str = "") {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function generateChatCode() {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `RTR-${num}`;
+}
+
+function isAtLeast16(dobStr) {
+  if (!dobStr) return false;
+  const dob = new Date(`${dobStr}T00:00:00`);
+  if (Number.isNaN(dob.getTime())) return false;
+  const today = new Date();
+  let age = today.getFullYear() - dob.getFullYear();
+  const m = today.getMonth() - dob.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) age--;
+  return age >= 16;
 }
 
 function applyTheme(theme) {
@@ -462,9 +474,7 @@ $("openThreadInfoBtn").addEventListener("click", () => {
       </div>`;
 
     $("clearDmBtn").addEventListener("click", () => {
-      if (typeof dmStore.clearThread === "function") {
-        dmStore.clearThread(dm.id);
-      }
+      dmStore.clearThread(dm.id);
       renderMessages();
       renderDms();
       showToast("Chat cleared");
@@ -727,21 +737,12 @@ $("lookupCodeBtn").addEventListener("click", () => {
 $("startNameEditBtn").addEventListener("click", () => setNameEditMode(true));
 $("cancelNameEditBtn").addEventListener("click", () => setNameEditMode(false));
 
-$("saveNameBtn").addEventListener("click", () => {
+$("saveNameBtn").addEventListener("click", async () => {
   const newName = $("displayNameInput").value.trim();
   if (!newName) return;
   state.profile.name = newName;
   localStorage.setItem("retro_name", newName);
-  const session = loadJson(AUTH_SESSION_KEY, null);
-  if (session?.email) {
-    session.name = newName;
-    saveJson(AUTH_SESSION_KEY, session);
-    const users = loadJson(AUTH_USERS_KEY, {});
-    if (users[session.email]) {
-      users[session.email].name = newName;
-      saveJson(AUTH_USERS_KEY, users);
-    }
-  }
+  await supabase.auth.updateUser({ data: { name: newName } });
   renderProfile();
   setNameEditMode(false);
   showToast("Name updated");
@@ -761,9 +762,8 @@ $("avatarUpload").addEventListener("change", (e) => {
   reader.onload = () => {
     state.profile.avatar = reader.result;
     localStorage.setItem("retro_avatar", reader.result);
-    const session = loadJson(AUTH_SESSION_KEY, null);
-    if (session?.email) {
-      localStorage.setItem(`retro_avatar_${session.email}`, reader.result);
+    if (pendingUser?.email) {
+      localStorage.setItem(`retro_avatar_${pendingUser.email}`, reader.result);
     }
     renderProfile();
     showToast("Photo updated");
@@ -775,17 +775,13 @@ document.querySelectorAll(".theme-chip").forEach((chip) => {
   chip.addEventListener("click", () => applyTheme(chip.dataset.setTheme));
 });
 
-// Auth Gate
-function generateChatCode() {
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `RTR-${num}`;
-}
-
+// ---------------- SUPABASE AUTH GATE ----------------
 function showAuthView(view) {
   const isTabView = view === "login" || view === "signup";
   $("authTabs").classList.toggle("hidden", !isTabView);
   $("loginForm").classList.toggle("hidden", view !== "login");
   $("signupForm").classList.toggle("hidden", view !== "signup");
+  $("verifySignupForm").classList.toggle("hidden", view !== "verify");
   $("forgotForm").classList.toggle("hidden", view !== "forgot");
   $("codeRevealView").classList.toggle("hidden", view !== "reveal");
 
@@ -794,6 +790,8 @@ function showAuthView(view) {
       btn.classList.toggle("active", btn.dataset.authTab === view);
     });
     $("authSub").textContent = "Sign up or log in to enter.";
+  } else if (view === "verify") {
+    $("authSub").textContent = "Verify your email";
   } else if (view === "forgot") {
     $("authSub").textContent = "Reset your account password.";
   } else if (view === "reveal") {
@@ -801,33 +799,74 @@ function showAuthView(view) {
   }
 }
 
-function syncProfileFromSession(session) {
-  state.profile.name = session.name;
-  state.profile.code = session.code;
-  state.profile.avatar = localStorage.getItem(`retro_avatar_${session.email}`) || "";
-  localStorage.setItem("retro_name", session.name);
-  localStorage.setItem("retro_code", session.code);
+function syncProfileFromUser(user) {
+  const meta = user.user_metadata || {};
+  const email = user.email || "";
+  const name = meta.name || email.split("@")[0] || "User";
+  const code = meta.chat_code || localStorage.getItem("retro_code") || generateChatCode();
+
+  state.profile.name = name;
+  state.profile.code = code;
+  state.profile.avatar = localStorage.getItem(`retro_avatar_${email}`) || "";
+
+  localStorage.setItem("retro_name", name);
+  localStorage.setItem("retro_code", code);
   if (state.profile.avatar) {
     localStorage.setItem("retro_avatar", state.profile.avatar);
   }
 }
 
-function enterApp(session) {
-  syncProfileFromSession(session);
+function enterApp(user) {
+  pendingUser = user;
+  syncProfileFromUser(user);
   applyTheme(state.profile.theme);
   renderProfile();
   renderLists();
   $("authGate").classList.remove("open");
 }
 
-function initAuthGate() {
+function showRevealScreen(user) {
+  pendingUser = user;
+  const meta = user.user_metadata || {};
+  const name = meta.name || "Friend";
+  const code = meta.chat_code || generateChatCode();
+
+  $("revealWelcome").textContent = `Welcome, ${name}!`;
+  $("revealCodeText").textContent = code;
+
+  const savedAvatar = localStorage.getItem(`retro_avatar_${user.email}`) || signupAvatarDataUrl;
+  if (savedAvatar) {
+    $("revealAvatarPreview").src = savedAvatar;
+    $("revealAvatarPreview").classList.add("show");
+    $("revealAvatarFallback").style.display = "none";
+  } else {
+    $("revealAvatarPreview").classList.remove("show");
+    $("revealAvatarFallback").style.display = "grid";
+    $("revealAvatarFallback").textContent = name.charAt(0).toUpperCase();
+  }
+  showAuthView("reveal");
+}
+
+async function initAuthGate() {
+  // Limit calendar picker to 16+
+  const maxDob = new Date();
+  maxDob.setFullYear(maxDob.getFullYear() - 16);
+  $("signupDob").max = maxDob.toISOString().split("T")[0];
+
   document.querySelectorAll(".auth-tab").forEach((btn) => {
     btn.addEventListener("click", () => showAuthView(btn.dataset.authTab));
   });
 
-  $("openForgotBtn").addEventListener("click", () => showAuthView("forgot"));
+  $("openForgotBtn").addEventListener("click", () => {
+    $("forgotCodeGroup").classList.add("hidden");
+    $("forgotNewPassGroup").classList.add("hidden");
+    $("forgotSubmitBtn").classList.add("hidden");
+    showAuthView("forgot");
+  });
+
   $("backToLoginBtn").addEventListener("click", () => showAuthView("login"));
 
+  // Big clickable + avatar picker
   $("signupAvatarInput").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -841,101 +880,190 @@ function initAuthGate() {
     reader.readAsDataURL(file);
   });
 
-  $("signupForm").addEventListener("submit", (e) => {
+  // SIGN UP -> Supabase sends verification email/code
+  $("signupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = $("signupName").value.trim();
     const email = $("signupEmail").value.trim().toLowerCase();
-    const age = Number($("signupAge").value);
+    const dob = $("signupDob").value;
     const password = $("signupPassword").value;
 
     if (!name || !email || password.length < 6) return;
-    if (!Number.isFinite(age) || age < 16) {
+    if (!isAtLeast16(dob)) {
       showToast("You must be 16 or older to join RETRO");
       return;
     }
 
-    const users = loadJson(AUTH_USERS_KEY, {});
-    if (users[email]) {
-      showToast("Email already registered — log in");
-      showAuthView("login");
-      $("loginEmail").value = email;
+    const btn = $("signupSubmitBtn");
+    btn.disabled = true;
+    const chatCode = generateChatCode();
+
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { name, dob, chat_code: chatCode },
+      },
+    });
+    btn.disabled = false;
+
+    if (error) {
+      showToast(error.message);
       return;
     }
-
-    const code = generateChatCode();
-    users[email] = { name, email, age, password, code };
-    saveJson(AUTH_USERS_KEY, users);
 
     if (signupAvatarDataUrl) {
       localStorage.setItem(`retro_avatar_${email}`, signupAvatarDataUrl);
     }
 
-    pendingSession = { name, email, code };
-    saveJson(AUTH_SESSION_KEY, pendingSession);
-
-    $("revealWelcome").textContent = `Welcome, ${name}!`;
-    $("revealCodeText").textContent = code;
-    if (signupAvatarDataUrl) {
-      $("revealAvatarPreview").src = signupAvatarDataUrl;
-      $("revealAvatarPreview").classList.add("show");
-      $("revealAvatarFallback").style.display = "none";
+    pendingEmail = email;
+    if (data.session?.user) {
+      // Email confirmation is turned off in Supabase dashboard -> reveal Chat Code right away
+      showRevealScreen(data.session.user);
     } else {
-      $("revealAvatarPreview").classList.remove("show");
-      $("revealAvatarFallback").style.display = "grid";
-      $("revealAvatarFallback").textContent = name.charAt(0).toUpperCase();
+      // Email confirmation is enabled -> show OTP code step
+      $("verifySignupText").textContent = `Enter the code sent to ${email} to verify your account.`;
+      showAuthView("verify");
+      showToast("Verification code sent to your email");
     }
-    showAuthView("reveal");
+  });
+
+  // VERIFY SIGN UP EMAIL CODE
+  $("verifySignupForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const token = $("verifySignupCode").value.trim();
+    if (!pendingEmail || !token) return;
+
+    const btn = $("verifySignupSubmitBtn");
+    btn.disabled = true;
+    const { data, error } = await supabase.auth.verifyOtp({
+      email: pendingEmail,
+      token,
+      type: "signup",
+    });
+    btn.disabled = false;
+
+    if (error) {
+      showToast(error.message);
+      return;
+    }
+
+    if (data.user) {
+      showRevealScreen(data.user);
+    }
+  });
+
+  $("resendSignupCodeBtn").addEventListener("click", async () => {
+    if (!pendingEmail) return;
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: pendingEmail,
+    });
+    showToast(error ? error.message : "Code resent");
   });
 
   $("revealCopyBtn").addEventListener("click", async () => {
-    const code = $("revealCodeText").textContent;
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText($("revealCodeText").textContent);
     } catch {}
     showToast("Chat code copied");
   });
 
   $("enterRetroBtn").addEventListener("click", () => {
-    if (pendingSession) enterApp(pendingSession);
+    if (pendingUser) enterApp(pendingUser);
   });
 
-  $("loginForm").addEventListener("submit", (e) => {
+  // LOG IN
+  $("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = $("loginEmail").value.trim().toLowerCase();
     const password = $("loginPassword").value;
-    const users = loadJson(AUTH_USERS_KEY, {});
-    const user = users[email];
 
-    if (!user || user.password !== password) {
-      showToast("Invalid email or password");
+    const btn = $("loginSubmitBtn");
+    btn.disabled = true;
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    btn.disabled = false;
+
+    if (error) {
+      showToast(error.message);
       return;
     }
 
-    const session = { name: user.name, email: user.email, code: user.code };
-    saveJson(AUTH_SESSION_KEY, session);
-    enterApp(session);
+    enterApp(data.user);
   });
 
-  $("forgotForm").addEventListener("submit", (e) => {
-    e.preventDefault();
+  // FORGOT PASSWORD: Step 1 (send recovery code)
+  $("sendResetCodeBtn").addEventListener("click", async () => {
     const email = $("forgotEmail").value.trim().toLowerCase();
-    const newPassword = $("forgotNewPassword").value;
-    const users = loadJson(AUTH_USERS_KEY, {});
-
-    if (!users[email]) {
-      showToast("No account found for that email");
+    if (!email || !email.includes("@")) {
+      showToast("Enter a valid email first");
       return;
     }
-    users[email].password = newPassword;
-    saveJson(AUTH_USERS_KEY, users);
-    showToast("Password updated — log in");
-    $("loginEmail").value = email;
+
+    const btn = $("sendResetCodeBtn");
+    btn.disabled = true;
+    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    btn.disabled = false;
+
+    if (error) {
+      showToast(error.message);
+      return;
+    }
+
+    $("forgotCodeGroup").classList.remove("hidden");
+    $("forgotNewPassGroup").classList.remove("hidden");
+    $("forgotSubmitBtn").classList.remove("hidden");
+    showToast("Reset code sent to your email");
+  });
+
+  // FORGOT PASSWORD: Step 2 (verify code + update password)
+  $("forgotForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("forgotEmail").value.trim().toLowerCase();
+    const token = $("forgotCodeInput").value.trim();
+    const newPassword = $("forgotNewPassword").value;
+
+    if (!token) {
+      showToast("Enter the code from your email");
+      return;
+    }
+    if (newPassword.length < 6) {
+      showToast("Password must be at least 6 characters");
+      return;
+    }
+
+    const btn = $("forgotSubmitBtn");
+    btn.disabled = true;
+
+    const { error: verifyErr } = await supabase.auth.verifyOtp({
+      email,
+      token,
+      type: "recovery",
+    });
+    if (verifyErr) {
+      btn.disabled = false;
+      showToast(verifyErr.message);
+      return;
+    }
+
+    const { error: updateErr } = await supabase.auth.updateUser({ password: newPassword });
+    btn.disabled = false;
+
+    if (updateErr) {
+      showToast(updateErr.message);
+      return;
+    }
+
     $("forgotForm").reset();
+    $("loginEmail").value = email;
+    showToast("Password updated — log in");
     showAuthView("login");
   });
 
-  $("logoutBtn")?.addEventListener("click", () => {
-    localStorage.removeItem(AUTH_SESSION_KEY);
+  // LOG OUT
+  $("logoutBtn")?.addEventListener("click", async () => {
+    await supabase.auth.signOut();
+    pendingUser = null;
     $("profilePage").classList.remove("open");
     $("threadOverlay").classList.remove("open");
     $("authGate").classList.add("open");
@@ -943,11 +1071,12 @@ function initAuthGate() {
     showToast("Logged out");
   });
 
-  const existingSession = loadJson(AUTH_SESSION_KEY, null);
-  if (existingSession?.email) {
-    enterApp(existingSession);
+  // Restore existing Supabase session
+  applyTheme(state.profile.theme);
+  const { data } = await supabase.auth.getSession();
+  if (data.session?.user) {
+    enterApp(data.session.user);
   } else {
-    applyTheme(state.profile.theme);
     $("authGate").classList.add("open");
     showAuthView("login");
   }
