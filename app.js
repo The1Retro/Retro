@@ -6,9 +6,7 @@ const dmStore = createDmStore();
 const groupStore = createGroupStore();
 
 const BLOCKED_STORAGE_KEY = "retro_blocked_v1";
-// Fix (keep it on one line):
 const VAPID_PUBLIC_KEY = "BGL-JiGu6M_d8RKNwl7yeyPbCeGFk22R21qZcX9FdqOKC0RKn0s7sGgFW0CLgBHRYd3iGm2sSOKp_pRimdn3VPE";
-
 const EMOJIS = ["😂", "🔥", "❤️", "🙌", "😭", "👀", "💯", "✨", "🫡", "🤝", "⚡", "🎯", "🥶", "💀", "🎉", "🫶", "💋", "😔", "💔"];
 
 let signupAvatarDataUrl = "";
@@ -142,18 +140,8 @@ function getRedirectUrl() {
 }
 
 async function registerPushSubscription() {
-  if (!("serviceWorker" in navigator)) {
-    showToast("Push: no serviceWorker support");
-    return;
-  }
-  if (!("PushManager" in window)) {
-    showToast("Push: no PushManager support");
-    return;
-  }
-  if (Notification.permission !== "granted") {
-    showToast(`Push: permission is ${Notification.permission}`);
-    return;
-  }
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  if (Notification.permission !== "granted") return;
 
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -165,10 +153,7 @@ async function registerPushSubscription() {
       });
     }
     const json = sub.toJSON();
-    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
-      showToast("Push: missing subscription keys");
-      return;
-    }
+    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
 
     const { error } = await supabase.from("push_subscriptions").upsert(
       {
@@ -180,13 +165,10 @@ async function registerPushSubscription() {
       { onConflict: "endpoint" }
     );
     if (error) {
-      showToast(`Push DB error: ${error.message}`);
-    } else {
-      showToast("Push notifications active!");
+      console.warn("Push DB error:", error.message);
     }
   } catch (err) {
-    showToast(`Push catch: ${err?.message || err}`);
-    console.error("Push subscribe error:", err);
+    console.warn("Push subscribe error:", err);
   }
 }
 
@@ -1500,9 +1482,14 @@ async function initAuthGate() {
     const password = $("loginPassword").value;
 
     const btn = $("loginSubmitBtn");
+    const originalText = btn.textContent;
     btn.disabled = true;
+    btn.textContent = "Logging in...";
+
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+
     btn.disabled = false;
+    btn.textContent = originalText;
 
     if (error) {
       showToast(error.message);
